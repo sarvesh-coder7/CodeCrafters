@@ -63,7 +63,13 @@ async function generateWithGemini({ systemPrompt, userPrompt, images = [] }) {
     return text;
 }
 
+function isConfigured() {
+    const { apiKey, model } = env.ai.gemini;
+    return Boolean(apiKey && model);
+}
+
 module.exports = {
     name: "gemini",
+    isConfigured,
     generate: generateWithGemini
 };

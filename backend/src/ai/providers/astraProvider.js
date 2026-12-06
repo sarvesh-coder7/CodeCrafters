@@ -54,7 +54,13 @@ async function generateWithAstra({ systemPrompt, userPrompt, images = [] }) {
     return content;
 }
 
+function isConfigured() {
+    const { apiKey, baseUrl, model } = env.ai.astra;
+    return Boolean(apiKey && baseUrl && model);
+}
+
 module.exports = {
     name: "astra",
+    isConfigured,
     generate: generateWithAstra
 };

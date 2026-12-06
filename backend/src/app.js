@@ -1,0 +1,83 @@
+const path = require("path");
+const express = require("express");
+const cors = require("cors");
+const helmet = require("helmet");
+const morgan = require("morgan");
+const cookieParser = require("cookie-parser");
+
+const env = require("./config/env");
+require("./config/database");
+const { checkSupabaseHealth } = require("./config/supabase");
+const { getAiHealth } = require("./ai/providerManager");
+
+const authRoutes = require("./routes/auth.routes");
+const userRoutes = require("./routes/user.routes");
+const analysisRoutes = require("./routes/analysis.routes");
+const analyzerRoutes = require("./routes/analyzer.routes");
+const historyRoutes = require("./routes/history.routes");
+const notFoundHandler = require("./middleware/notFound.middleware");
+const { errorHandler } = require("./middleware/error.middleware");
+
+const app = express();
+
+app.use(
+    helmet({
+        contentSecurityPolicy: false
+    })
+);
+
+app.use(
+    cors({
+        origin: env.corsOrigin,
+        credentials: true
+    })
+);
+
+if (env.nodeEnv !== "test") {
+    app.use(morgan("dev"));
+}
+
+app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+app.use(cookieParser());
+
+// Health check with live Supabase connectivity diagnostic
+app.get("/api/health", async (_req, res) => {
+    const supabaseStatus = await checkSupabaseHealth();
+    res.json({
+        success: true,
+        message: "BriefReady backend is running",
+        status: supabaseStatus.connected ? "healthy" : "degraded",
+        supabase: supabaseStatus,
+        timestamp: new Date().toISOString()
+    });
+});
+
+// AI Provider configuration health (no costly generation calls, no secret exposure)
+app.get("/api/ai/health", (_req, res) => {
+    const aiHealth = getAiHealth();
+    res.json({
+        success: true,
+        ...aiHealth,
+        timestamp: new Date().toISOString()
+    });
+});
+
+// API Routes
+app.use("/api/auth", authRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/analyzer", analyzerRoutes);
+app.use("/api", analysisRoutes);
+app.use("/api", historyRoutes);
+
+// 404 for unknown API routes
+app.use("/api/*", notFoundHandler);
+
+// Serve existing frontend static files
+const frontendRoot = path.resolve(__dirname, "../../frontend");
+app.use(express.static(frontendRoot));
+
+// Centralized error handler
+app.use(errorHandler);
+
+module.exports = app;

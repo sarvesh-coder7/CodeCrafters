@@ -1,11 +1,13 @@
-const jwt = require("jsonwebtoken");
-const env = require("../config/env");
-const db = require("../config/database");
+const { supabase } = require("../config/supabase");
 
 const COOKIE_NAME = "briefready_token";
 
-function authenticate(req, res, next) {
-    const token = req.cookies && req.cookies[COOKIE_NAME];
+async function authenticate(req, res, next) {
+    let token = req.cookies && req.cookies[COOKIE_NAME];
+
+    if (!token && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+        token = req.headers.authorization.slice(7).trim();
+    }
 
     if (!token) {
         return res.status(401).json({
@@ -15,21 +17,23 @@ function authenticate(req, res, next) {
     }
 
     try {
-        const payload = jwt.verify(token, env.jwtSecret);
-        const user = db.prepare(`
-            SELECT id, full_name, email, phone, dob, gender, college, department, year, address, photo, created_at
-            FROM users
-            WHERE id = ?
-        `).get(payload.userId);
+        const { data, error } = await supabase.auth.getUser(token);
 
-        if (!user) {
+        if (error || !data?.user) {
             return res.status(401).json({
                 success: false,
-                error: "Session is invalid or user no longer exists."
+                error: "Invalid or expired session. Please log in again."
             });
         }
 
-        req.user = user;
+        const meta = data.user.user_metadata || {};
+        req.supabaseUser = data.user;
+        req.user = {
+            id: data.user.id,
+            full_name: meta.full_name || meta.name || "",
+            email: data.user.email || "",
+            phone: meta.phone || ""
+        };
         next();
     } catch (_err) {
         return res.status(401).json({

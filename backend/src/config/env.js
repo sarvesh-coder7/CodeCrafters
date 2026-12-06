@@ -1,28 +1,57 @@
+const fs = require("fs");
 const path = require("path");
-const crypto = require("crypto");
 const dotenv = require("dotenv");
 
-// Load .env from project root first, then backend/.env if present
-dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
-dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+// Load backend/.env first (authoritative), then root .env as fallback
+const backendEnvPath = path.resolve(__dirname, "../../.env");
+const rootEnvPath = path.resolve(__dirname, "../../../.env");
+
+if (fs.existsSync(backendEnvPath)) {
+    dotenv.config({ path: backendEnvPath });
+}
+if (fs.existsSync(rootEnvPath)) {
+    dotenv.config({ path: rootEnvPath });
+}
 
 const nodeEnv = process.env.NODE_ENV || "development";
+const defaultCorsOrigins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5000",
+    "http://127.0.0.1:5000"
+];
 
-let jwtSecret = process.env.JWT_SECRET;
-if (!jwtSecret) {
-    if (nodeEnv === "production") {
-        throw new Error("JWT_SECRET environment variable is required in production.");
+if (process.env.FRONTEND_URL && !defaultCorsOrigins.includes(process.env.FRONTEND_URL.trim())) {
+    defaultCorsOrigins.push(process.env.FRONTEND_URL.trim());
+}
+
+const supabaseUrl = process.env.SUPABASE_URL || "";
+const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "";
+const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+if (nodeEnv !== "test") {
+    const missingSupabase = [];
+    if (!supabaseUrl) missingSupabase.push("SUPABASE_URL");
+    if (!supabasePublishableKey) missingSupabase.push("SUPABASE_PUBLISHABLE_KEY");
+    if (!supabaseSecretKey) missingSupabase.push("SUPABASE_SECRET_KEY");
+    if (missingSupabase.length > 0) {
+        console.warn(`[env] Warning: Missing Supabase configuration (${missingSupabase.join(", ")}). Auth/profile endpoints require these variables.`);
     }
-    // Ephemeral dev secret so the server can start in local dev without .env
-    jwtSecret = crypto.randomBytes(32).toString("hex");
-    console.warn("[env] Warning: JWT_SECRET not set. Using an ephemeral development secret.");
 }
 
 module.exports = {
     port: Number(process.env.PORT) || 5000,
     nodeEnv,
-    corsOrigin: process.env.CORS_ORIGIN || "http://localhost:5000",
-    jwtSecret,
+    frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
+    corsOrigin: process.env.CORS_ORIGIN
+        ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean)
+        : defaultCorsOrigins,
+    supabase: {
+        url: supabaseUrl,
+        publishableKey: supabasePublishableKey,
+        secretKey: supabaseSecretKey,
+        jwksUrl: process.env.SUPABASE_JWKS_URL || ""
+    },
     databaseUrl: process.env.DATABASE_URL || path.resolve(__dirname, "../../data/briefready.db"),
     upload: {
         maxFileSizeBytes: 10 * 1024 * 1024, // 10 MB per file
@@ -30,7 +59,13 @@ module.exports = {
         maxTotalSizeBytes: 30 * 1024 * 1024 // 30 MB total request limit
     },
     ai: {
+        primaryProvider: (process.env.AI_PRIMARY_PROVIDER || "groq").trim().toLowerCase(),
+        fallbackProviders: (process.env.AI_FALLBACK_PROVIDERS || "gemini,astra,grok")
+            .split(",")
+            .map((p) => p.trim().toLowerCase())
+            .filter(Boolean),
         timeoutMs: Number(process.env.AI_TIMEOUT_MS) || 45000,
+        maxRetries: process.env.AI_MAX_RETRIES !== undefined ? Number(process.env.AI_MAX_RETRIES) : 2,
         astra: {
             apiKey: process.env.ASTRA_API_KEY || "",
             baseUrl: process.env.ASTRA_BASE_URL || "",
@@ -44,6 +79,11 @@ module.exports = {
             apiKey: process.env.GROK_API_KEY || "",
             baseUrl: process.env.GROK_BASE_URL || "https://api.x.ai/v1",
             model: process.env.GROK_MODEL || "grok-3-mini"
+        },
+        groq: {
+            apiKey: process.env.GROQ_API_KEY || "",
+            baseUrl: process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1",
+            model: process.env.GROQ_MODEL || "openai/gpt-oss-120b"
         }
     }
 };

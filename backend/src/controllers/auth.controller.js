@@ -1,15 +1,25 @@
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const { z } = require("zod");
-const db = require("../config/database");
+const { supabase, supabaseAdmin } = require("../config/supabase");
 const env = require("../config/env");
 const { COOKIE_NAME } = require("../middleware/auth.middleware");
+const { sendSuccess, sendError } = require("../utils/response");
 
 const registerSchema = z.object({
     name: z.string().trim().min(1, "Full name is required.").max(80),
     email: z.string().trim().email("Please enter a valid email address.").toLowerCase(),
-    password: z.string().min(8, "Password must contain at least 8 characters.").max(128),
-    phone: z.string().trim().max(30).optional().default(""),
+    password: z
+        .string()
+        .min(8, "Password must contain at least 8 characters.")
+        .max(128)
+        .regex(/^(?=.*[A-Za-z])(?=.*\d).+$/, "Password must include at least one letter and one number."),
+    phone: z
+        .string()
+        .trim()
+        .min(7, "Please enter a valid phone number.")
+        .max(30, "Phone number is too long.")
+        .regex(/^[+\d\s().-]+$/, "Please enter a valid phone number.")
+        .optional()
+        .or(z.literal("")),
     dob: z.string().trim().max(30).optional().default(""),
     gender: z.string().trim().max(30).optional().default(""),
     college: z.string().trim().max(120).optional().default(""),
@@ -24,26 +34,26 @@ const loginSchema = z.object({
     password: z.string().min(1, "Password is required.")
 });
 
-function formatUser(row) {
+function formatSupabaseUser(user) {
+    const meta = user.user_metadata || {};
     return {
-        id: row.id,
-        name: row.full_name,
-        email: row.email,
-        phone: row.phone || "",
-        dob: row.dob || "",
-        gender: row.gender || "",
-        college: row.college || "",
-        department: row.department || "",
-        year: row.year || "",
-        address: row.address || "",
-        photo: row.photo || "",
-        createdAt: row.created_at
+        id: user.id,
+        name: meta.full_name || meta.name || "",
+        email: user.email || "",
+        phone: meta.phone || "",
+        dob: meta.dob || "",
+        gender: meta.gender || "",
+        college: meta.college || "",
+        department: meta.department || "",
+        year: meta.year || "",
+        address: meta.address || "",
+        photo: meta.photo || "",
+        createdAt: user.created_at
     };
 }
 
-function setAuthCookie(res, userId) {
-    const token = jwt.sign({ userId }, env.jwtSecret, { expiresIn: "7d" });
-    res.cookie(COOKIE_NAME, token, {
+function setAuthCookie(res, accessToken) {
+    res.cookie(COOKIE_NAME, accessToken, {
         httpOnly: true,
         sameSite: "lax",
         secure: env.nodeEnv === "production",
@@ -68,43 +78,73 @@ async function register(req, res, next) {
         }
 
         const data = parsed.data;
-        const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(data.email);
-        if (existing) {
-            return res.status(409).json({
+
+        const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
+            email: data.email,
+            password: data.password,
+            email_confirm: true,
+            user_metadata: {
+                full_name: data.name,
+                phone: data.phone || "",
+                dob: data.dob,
+                gender: data.gender,
+                college: data.college,
+                department: data.department,
+                year: data.year,
+                address: data.address,
+                photo: data.photo
+            }
+        });
+
+        if (createError) {
+            const msg = createError.message || "Registration failed.";
+            if (msg.toLowerCase().includes("already") || createError.status === 422) {
+                return res.status(409).json({
+                    success: false,
+                    error: "An account with this email already exists."
+                });
+            }
+            return res.status(400).json({
                 success: false,
-                error: "An account with this email already exists."
+                error: msg
             });
         }
 
-        const passwordHash = await bcrypt.hash(data.password, 12);
+        // Sync profile to public.profiles table in Supabase
+        try {
+            const { error: profileError } = await supabaseAdmin.from("profiles").upsert({
+                id: created.user.id,
+                full_name: data.name,
+                phone: data.phone || ""
+            });
+            if (profileError) {
+                console.warn("[supabase] Profile sync warning:", profileError.message);
+            }
+        } catch (profileErr) {
+            console.warn("[supabase] Profile sync failed:", profileErr.message);
+        }
 
-        const result = db.prepare(`
-            INSERT INTO users (full_name, email, phone, dob, gender, college, department, year, address, photo, password_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-            data.name,
-            data.email,
-            data.phone,
-            data.dob,
-            data.gender,
-            data.college,
-            data.department,
-            data.year,
-            data.address,
-            data.photo,
-            passwordHash
-        );
+        // Sign in using anon client to obtain a valid Supabase session token
+        const { data: sessionData, error: signInError } = await supabase.auth.signInWithPassword({
+            email: data.email,
+            password: data.password
+        });
 
-        const user = db.prepare(`
-            SELECT id, full_name, email, phone, dob, gender, college, department, year, address, photo, created_at
-            FROM users WHERE id = ?
-        `).get(result.lastInsertRowid);
+        if (!signInError && sessionData?.session?.access_token) {
+            setAuthCookie(res, sessionData.session.access_token);
+        }
 
-        setAuthCookie(res, user.id);
-
-        return res.status(201).json({
-            success: true,
-            user: formatUser(user)
+        const formattedUser = formatSupabaseUser(created.user);
+        return sendSuccess(res, {
+            status: 201,
+            message: "Account created successfully",
+            data: {
+                user: formattedUser,
+                accessToken: sessionData?.session?.access_token || null
+            },
+            extra: {
+                user: formattedUser
+            }
         });
     } catch (err) {
         next(err);
@@ -122,27 +162,32 @@ async function login(req, res, next) {
         }
 
         const { email, password } = parsed.data;
-        const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-        if (!user) {
-            return res.status(401).json({
-                success: false,
-                error: "Invalid email or password."
+
+        const { data, error } = await supabase.auth.signInWithPassword({
+            email,
+            password
+        });
+
+        if (error || !data?.user || !data?.session) {
+            return sendError(res, {
+                status: 401,
+                message: "Invalid email or password.",
+                code: "INVALID_CREDENTIALS"
             });
         }
 
-        const valid = await bcrypt.compare(password, user.password_hash);
-        if (!valid) {
-            return res.status(401).json({
-                success: false,
-                error: "Invalid email or password."
-            });
-        }
+        setAuthCookie(res, data.session.access_token);
 
-        setAuthCookie(res, user.id);
-
-        return res.json({
-            success: true,
-            user: formatUser(user)
+        const formattedUser = formatSupabaseUser(data.user);
+        return sendSuccess(res, {
+            message: "Login successful.",
+            data: {
+                user: formattedUser,
+                accessToken: data.session.access_token
+            },
+            extra: {
+                user: formattedUser
+            }
         });
     } catch (err) {
         next(err);
@@ -150,9 +195,11 @@ async function login(req, res, next) {
 }
 
 function me(req, res) {
-    return res.json({
-        success: true,
-        user: formatUser(req.user)
+    const formattedUser = formatSupabaseUser(req.supabaseUser);
+    return sendSuccess(res, {
+        message: "Authenticated user retrieved.",
+        data: { user: formattedUser },
+        extra: { user: formattedUser }
     });
 }
 
@@ -163,8 +210,8 @@ function logout(_req, res) {
         secure: env.nodeEnv === "production",
         path: "/"
     });
-    return res.json({
-        success: true,
+
+    return sendSuccess(res, {
         message: "Logged out successfully."
     });
 }

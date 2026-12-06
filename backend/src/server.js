@@ -1,64 +1,61 @@
-const path = require("path");
-const express = require("express");
-const cors = require("cors");
-const helmet = require("helmet");
-const cookieParser = require("cookie-parser");
-
+const http = require("http");
+const app = require("./app");
 const env = require("./config/env");
-require("./config/database");
+const logger = require("./utils/logger");
 
-const authRoutes = require("./routes/auth.routes");
-const analysisRoutes = require("./routes/analysis.routes");
-const historyRoutes = require("./routes/history.routes");
-const { notFoundHandler, errorHandler } = require("./middleware/error.middleware");
+let server = null;
 
-const app = express();
+function startServer() {
+    if (server) {
+        return server;
+    }
 
-app.use(
-    helmet({
-        contentSecurityPolicy: false
-    })
-);
+    server = http.createServer(app);
 
-app.use(
-    cors({
-        origin: env.corsOrigin,
-        credentials: true
-    })
-);
-
-app.use(express.json({ limit: "2mb" }));
-app.use(express.urlencoded({ extended: true, limit: "2mb" }));
-app.use(cookieParser());
-
-// Health check
-app.get("/api/health", (_req, res) => {
-    res.json({
-        success: true,
-        status: "ok",
-        timestamp: new Date().toISOString()
+    server.listen(env.port, () => {
+        console.log([
+            "",
+            "BriefReady Backend",
+            `Server: http://localhost:${env.port}`,
+            `Environment: ${env.nodeEnv}`,
+            `Health: http://localhost:${env.port}/api/health`,
+            "Status: Running",
+            ""
+        ].join("\n"));
     });
-});
 
-// API Routes
-app.use("/api/auth", authRoutes);
-app.use("/api", analysisRoutes);
-app.use("/api", historyRoutes);
+    server.on("error", (err) => {
+        if (err.code === "EADDRINUSE") {
+            logger.error(`Port ${env.port} is already in use. Stop the existing process or set a different PORT in .env.`);
+            process.exit(1);
+        }
+        logger.error("Server startup error", err.message);
+        process.exit(1);
+    });
 
-// 404 for unknown API routes
-app.use("/api/*", notFoundHandler);
+    return server;
+}
 
-// Serve existing frontend static files
-const frontendRoot = path.resolve(__dirname, "../../");
-app.use(express.static(frontendRoot));
+function shutdown(signal) {
+    logger.info(`Received ${signal}. Shutting down BriefReady backend gracefully...`);
+    if (!server) {
+        process.exit(0);
+    }
+    server.close(() => {
+        logger.info("HTTP server closed.");
+        process.exit(0);
+    });
+    setTimeout(() => {
+        logger.warn("Forced shutdown after timeout.");
+        process.exit(1);
+    }, 5000).unref();
+}
 
-// Centralized error handler
-app.use(errorHandler);
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 if (require.main === module) {
-    app.listen(env.port, () => {
-        console.log(`BriefReady server running on http://localhost:${env.port}`);
-    });
+    startServer();
 }
 
 module.exports = app;

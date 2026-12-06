@@ -49,7 +49,13 @@ async function generateWithGrok({ systemPrompt, userPrompt, images = [] }) {
     return content;
 }
 
+function isConfigured() {
+    const { apiKey, baseUrl, model } = env.ai.grok;
+    return Boolean(apiKey && baseUrl && model);
+}
+
 module.exports = {
     name: "grok",
+    isConfigured,
     generate: generateWithGrok
 };

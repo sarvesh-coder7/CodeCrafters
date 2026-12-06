@@ -38,18 +38,41 @@ function initDatabase() {
 
         CREATE TABLE IF NOT EXISTS analyses (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
+            user_id TEXT NOT NULL,
             project_title TEXT NOT NULL,
             conversation_preview TEXT DEFAULT '',
             attachment_names TEXT DEFAULT '[]',
             result_json TEXT NOT NULL,
             provider_used TEXT DEFAULT '',
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
 
         CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
     `);
+
+    // Migrate legacy analyses table if it still enforces a foreign key to local users(id)
+    const tableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'analyses'").get();
+    if (tableInfo && tableInfo.sql && tableInfo.sql.includes("FOREIGN KEY")) {
+        db.exec(`
+            PRAGMA foreign_keys = OFF;
+            CREATE TABLE analyses_migrated (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                project_title TEXT NOT NULL,
+                conversation_preview TEXT DEFAULT '',
+                attachment_names TEXT DEFAULT '[]',
+                result_json TEXT NOT NULL,
+                provider_used TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO analyses_migrated (id, user_id, project_title, conversation_preview, attachment_names, result_json, provider_used, created_at)
+            SELECT id, CAST(user_id AS TEXT), project_title, conversation_preview, attachment_names, result_json, provider_used, created_at FROM analyses;
+            DROP TABLE analyses;
+            ALTER TABLE analyses_migrated RENAME TO analyses;
+            CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
+            PRAGMA foreign_keys = ON;
+        `);
+    }
 }
 
 initDatabase();

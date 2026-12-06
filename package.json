@@ -4,12 +4,16 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.js",
+    "dev:frontend": "vite",
+    "dev:backend": "npm --prefix backend run dev",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "npm --prefix backend test",
+    "lint": "node --check frontend/js/script.js && node --check backend/src/server.js && node --check backend/src/app.js",
+    "start": "npm --prefix backend start"
   },
   "dependencies": {
-    "@supabase/server": "^1.10.0",
     "axios": "^1.21.1",
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",
