@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BriefReady | Create Account</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="background"></div>
+<div class="overlay"></div>
+
+<nav class="navbar">
+    <a href="index.html" class="logo">
+        <span class="logo-icon">B</span>
+        <span>BriefReady</span>
+    </a>
+
+    <div class="nav-links" id="navLinks">
+        <a href="index.html">Home</a>
+        <a href="about.html">About</a>
+        <a href="login.html">Login</a>
+        <a href="analysepage.html">Analyse</a>
+        <a href="history.html">History</a>
+        <a href="profile.html">Profile</a>
+    </div>
+
+    <div class="nav-user" id="navUser">
+        <a href="login.html" class="nav-login-button">LOGIN</a>
+    </div>
+
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+</nav>
+
+<main class="page-container narrow">
+    <section class="glass-card form-card">
+        <div class="page-heading">
+            <p class="eyebrow">JOIN BRIEFREADY</p>
+            <h1>Create Account</h1>
+            <p>Create your BriefReady account to start analysing project requirements.</p>
+        </div>
+
+        <form id="registrationForm">
+            <div class="form-group">
+                <label for="fullName">Full Name</label>
+                <input type="text" id="fullName" required maxlength="80"
+                       placeholder="Enter your full name">
+            </div>
+
+            <div class="form-group">
+                <label for="email">Email Address</label>
+                <input type="email" id="email" required
+                       placeholder="Enter your email address">
+            </div>
+
+            <div class="form-group">
+                <label for="phone">Phone Number</label>
+                <input type="tel" id="phone" required maxlength="30"
+                       placeholder="Enter your phone number">
+            </div>
+
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" minlength="8" required
+                       placeholder="Create a password">
+            </div>
+
+            <button class="main-btn full-btn" type="submit">CREATE ACCOUNT</button>
+            <p id="registrationMessage" class="form-message" aria-live="polite"></p>
+        </form>
+
+        <p class="form-switch">
+            Already have an account?
+            <a href="login.html">Login here</a>
+        </p>
+    </section>
+</main>
+
+<footer class="footer">
+    <p>© 2026 BRIEFREADY | TEAM MONARCH'S</p>
+</footer>
+
+<script src="js/script.js"></script>
+</body>
+</html>
