@@ -5,7 +5,11 @@ import {
     attachBriefPDFExport
 } from "./services/brief-report-export.js";
 
-const API_BASE_URL = window.location.protocol === "file:" ? "http://localhost:5000" : "";
+const envApiBaseUrl = (import.meta.env && import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL : "")
+    .trim()
+    .replace(/\/+$/, "");
+
+const API_BASE_URL = envApiBaseUrl || (window.location.protocol === "file:" ? "http://localhost:5000" : "");
 
 async function parseJsonSafely(res) {
     try {
@@ -13,6 +17,23 @@ async function parseJsonSafely(res) {
     } catch (_err) {
         return null;
     }
+}
+
+function getConnectionErrorMessage() {
+    const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" || window.location.protocol === "file:";
+    return isLocal
+        ? "Unable to connect to the backend server. Please make sure it is running on port 5000."
+        : "Unable to reach the BriefReady server right now. Please try again in a moment.";
+}
+
+function getApiErrorMessage(res, data, fallbackMessage) {
+    if (!data) {
+        if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) {
+            return getConnectionErrorMessage();
+        }
+        return `Unexpected server response (HTTP ${res.status}). Please try again.`;
+    }
+    return data.error || data.message || fallbackMessage;
 }
 
 document.addEventListener("DOMContentLoaded", async function () {
@@ -469,15 +490,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                 const data = await parseJsonSafely(res);
 
-                if (!data) {
-                    message.textContent = res.status >= 500
-                        ? "Unable to connect to the backend server. Please make sure it is running on port 5000."
-                        : "Unexpected server response. Please try again.";
-                    return;
-                }
-
-                if (!res.ok || !data.success) {
-                    message.textContent = data.error || data.message || "Registration failed.";
+                if (!data || !res.ok || !data.success) {
+                    message.textContent = getApiErrorMessage(res, data, "Registration failed.");
                     return;
                 }
 
@@ -502,7 +516,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     window.location.href = "login.html";
                 }, 800);
             } catch (error) {
-                message.textContent = "Unable to connect to the server. Please try again.";
+                message.textContent = getConnectionErrorMessage();
             } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
@@ -538,7 +552,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                     const data = await parseJsonSafely(res);
                     if (!data || !res.ok || !data.success) {
-                        if (regOtpMessage) regOtpMessage.textContent = (data && (data.error || data.message)) || "Verification failed.";
+                        if (regOtpMessage) regOtpMessage.textContent = getApiErrorMessage(res, data, "Verification failed.");
                         return;
                     }
 
@@ -550,7 +564,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                         window.location.href = "analysepage.html";
                     }, 900);
                 } catch (_err) {
-                    if (regOtpMessage) regOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                    if (regOtpMessage) regOtpMessage.textContent = getConnectionErrorMessage();
                 } finally {
                     verifyRegBtn.disabled = false;
                     verifyRegBtn.textContent = "VERIFY EMAIL";
@@ -588,7 +602,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     regTimers.start(otpData.expiresInSeconds, otpData.resendCooldownSeconds);
                     if (regOtpMessage) regOtpMessage.textContent = "A new 6-digit verification code has been sent.";
                 } catch (_err) {
-                    if (regOtpMessage) regOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                    if (regOtpMessage) regOtpMessage.textContent = getConnectionErrorMessage();
                     resendRegBtn.disabled = false;
                 }
             });
@@ -672,15 +686,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                 const data = await parseJsonSafely(res);
 
-                if (!data) {
-                    message.textContent = res.status >= 500
-                        ? "Unable to connect to the backend server. Please make sure it is running on port 5000."
-                        : "Unexpected server response. Please try again.";
-                    return;
-                }
-
-                if (!res.ok || !data.success) {
-                    message.textContent = data.error || data.message || "Invalid email or password.";
+                if (!data || !res.ok || !data.success) {
+                    message.textContent = getApiErrorMessage(res, data, "Invalid email or password.");
                     return;
                 }
 
@@ -715,7 +722,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     window.location.href = destination;
                 }, 500);
             } catch (error) {
-                message.textContent = "Unable to connect to the server. Please try again.";
+                message.textContent = getConnectionErrorMessage();
             } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
@@ -751,7 +758,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                     const data = await parseJsonSafely(res);
                     if (!data || !res.ok || !data.success) {
-                        if (loginOtpMessage) loginOtpMessage.textContent = (data && (data.error || data.message)) || "Verification failed.";
+                        if (loginOtpMessage) loginOtpMessage.textContent = getApiErrorMessage(res, data, "Verification failed.");
                         return;
                     }
 
@@ -1388,6 +1395,337 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
 
     // =====================================
+    // PERSISTENT AI CHAT HISTORY (SUPABASE)
+    // =====================================
+
+    const chatSidebar = getElement("chatSidebar");
+    const chatSidebarBackdrop = getElement("chatSidebarBackdrop");
+    const toggleSidebarBtn = getElement("toggleSidebarBtn");
+    const closeSidebarBtn = getElement("closeSidebarBtn");
+    const newChatBtn = getElement("newChatBtn");
+    const chatSearchInput = getElement("chatSearchInput");
+    const chatHistoryList = getElement("chatHistoryList");
+    const chatSidebarStatus = getElement("chatSidebarStatus");
+    const chatThread = getElement("chatThread");
+
+    let activeConversationId = new URLSearchParams(window.location.search).get("chat") || null;
+    let chatConversations = [];
+
+    function syncChatUrl(conversationId) {
+        const url = new URL(window.location.href);
+        if (conversationId) {
+            url.searchParams.set("chat", conversationId);
+        } else {
+            url.searchParams.delete("chat");
+        }
+        window.history.replaceState({}, "", url.toString());
+    }
+
+    function openMobileSidebar() {
+        if (chatSidebar) chatSidebar.classList.add("open");
+        if (chatSidebarBackdrop) chatSidebarBackdrop.hidden = false;
+    }
+
+    function closeMobileSidebar() {
+        if (chatSidebar) chatSidebar.classList.remove("open");
+        if (chatSidebarBackdrop) chatSidebarBackdrop.hidden = true;
+    }
+
+    if (toggleSidebarBtn) {
+        toggleSidebarBtn.addEventListener("click", openMobileSidebar);
+    }
+    if (closeSidebarBtn) {
+        closeSidebarBtn.addEventListener("click", closeMobileSidebar);
+    }
+    if (chatSidebarBackdrop) {
+        chatSidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    }
+
+    function setSidebarStatus(text = "") {
+        if (!chatSidebarStatus) return;
+        chatSidebarStatus.textContent = text;
+        chatSidebarStatus.hidden = !text;
+    }
+
+    function parseAssistantMessage(rawContent) {
+        if (!rawContent) return null;
+        if (typeof rawContent === "object") return rawContent;
+        try {
+            const parsed = JSON.parse(rawContent);
+            return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function renderChatThread(messages, resultSection) {
+        if (!chatThread) return;
+        if (!Array.isArray(messages) || messages.length === 0) {
+            chatThread.innerHTML = "";
+            chatThread.hidden = true;
+            return;
+        }
+
+        const parsedAssistantIndices = [];
+        messages.forEach((m, idx) => {
+            if (m.role === "assistant") parsedAssistantIndices.push(idx);
+        });
+        const latestAssistantIdx = parsedAssistantIndices.length ? parsedAssistantIndices[parsedAssistantIndices.length - 1] : -1;
+
+        chatThread.innerHTML = messages.map((msg, idx) => {
+            const isUser = msg.role === "user";
+            const parsed = !isUser ? parseAssistantMessage(msg.content) : null;
+            const timeStr = msg.created_at ? new Date(msg.created_at).toLocaleString() : "";
+
+            if (isUser) {
+                return `
+                    <article class="chat-turn chat-turn--user">
+                        <div class="chat-turn__meta">
+                            <span>You</span>
+                            <span>${escapeHTML(timeStr)}</span>
+                        </div>
+                        <div class="chat-turn__body">${escapeHTML(msg.content)}</div>
+                    </article>
+                `;
+            }
+
+            const summaryText = parsed
+                ? `${parsed.projectTitle || "Project Brief"} — ${(parsed.projectOverview || "").slice(0, 180)}${(parsed.projectOverview || "").length > 180 ? "..." : ""}`
+                : String(msg.content || "");
+
+            return `
+                <article class="chat-turn chat-turn--assistant">
+                    <div class="chat-turn__meta">
+                        <span>BriefReady AI${parsed?.providerUsed ? ` • ${escapeHTML(parsed.providerUsed)}` : ""}</span>
+                        <span>${escapeHTML(timeStr)}</span>
+                    </div>
+                    <div class="chat-turn__body">${escapeHTML(summaryText)}</div>
+                    ${parsed ? `<button type="button" class="secondary-btn chat-turn__load-btn" data-msg-index="${idx}">View Full Report</button>` : ""}
+                </article>
+            `;
+        }).join("");
+
+        chatThread.hidden = false;
+
+        chatThread.querySelectorAll(".chat-turn__load-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const idx = Number(btn.dataset.msgIndex);
+                const msg = messages[idx];
+                const parsed = msg ? parseAssistantMessage(msg.content) : null;
+                if (parsed && resultSection) {
+                    renderAnalysisResult(parsed, resultSection);
+                    resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+            });
+        });
+
+        if (latestAssistantIdx !== -1 && resultSection) {
+            const latestParsed = parseAssistantMessage(messages[latestAssistantIdx].content);
+            if (latestParsed) {
+                renderAnalysisResult(latestParsed, resultSection);
+            }
+        }
+    }
+
+    function renderChatSidebar() {
+        if (!chatHistoryList) return;
+        const query = (chatSearchInput ? chatSearchInput.value : "").trim().toLowerCase();
+        const filtered = query
+            ? chatConversations.filter((c) => String(c.title || "").toLowerCase().includes(query))
+            : chatConversations;
+
+        if (chatConversations.length === 0) {
+            chatHistoryList.innerHTML = `<p class="muted chat-empty-text">No previous conversations yet. Start your first brief!</p>`;
+            return;
+        }
+
+        if (filtered.length === 0) {
+            chatHistoryList.innerHTML = `<p class="muted chat-empty-text">No matching conversations.</p>`;
+            return;
+        }
+
+        chatHistoryList.innerHTML = filtered.map((conv) => {
+            const isActive = conv.id === activeConversationId;
+            return `
+                <div class="chat-history-item${isActive ? " active" : ""}" data-id="${escapeHTML(conv.id)}">
+                    <button type="button" class="chat-history-select" title="${escapeHTML(conv.title || "New Chat")}">
+                        ${escapeHTML(conv.title || "New Chat")}
+                    </button>
+                    <button type="button" class="chat-history-action rename-chat-btn" aria-label="Rename conversation" title="Rename">✎</button>
+                    <button type="button" class="chat-history-action delete-chat-btn" aria-label="Delete conversation" title="Delete">×</button>
+                </div>
+            `;
+        }).join("");
+
+        chatHistoryList.querySelectorAll(".chat-history-item").forEach((row) => {
+            const id = row.dataset.id;
+
+            row.querySelector(".chat-history-select")?.addEventListener("click", () => {
+                openConversation(id);
+            });
+
+            row.querySelector(".rename-chat-btn")?.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                const current = chatConversations.find((c) => c.id === id);
+                const nextTitle = window.prompt("Rename conversation:", current?.title || "");
+                if (nextTitle === null) return;
+                const trimmed = nextTitle.trim();
+                if (!trimmed) return;
+
+                setSidebarStatus("");
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/chats/${encodeURIComponent(id)}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({ title: trimmed })
+                    });
+                    const data = await parseJsonSafely(res);
+                    if (!res.ok || !data?.success) {
+                        setSidebarStatus(data?.error || data?.message || "Unable to rename conversation.");
+                        return;
+                    }
+                    const updated = data.conversation || data.data?.conversation;
+                    if (updated) {
+                        chatConversations = chatConversations.map((c) => (c.id === id ? updated : c));
+                        renderChatSidebar();
+                    }
+                } catch (_err) {
+                    setSidebarStatus("Network error while renaming conversation.");
+                }
+            });
+
+            row.querySelector(".delete-chat-btn")?.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                setSidebarStatus("");
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/chats/${encodeURIComponent(id)}`, {
+                        method: "DELETE",
+                        credentials: "include"
+                    });
+                    const data = await parseJsonSafely(res);
+                    if (!res.ok || !data?.success) {
+                        setSidebarStatus(data?.error || data?.message || "Unable to delete conversation.");
+                        return;
+                    }
+                    chatConversations = chatConversations.filter((c) => c.id !== id);
+                    if (activeConversationId === id) {
+                        startNewChat();
+                    } else {
+                        renderChatSidebar();
+                    }
+                } catch (_err) {
+                    setSidebarStatus("Network error while deleting conversation.");
+                }
+            });
+        });
+    }
+
+    async function openConversation(conversationId, options = {}) {
+        if (!conversationId) return;
+        const resultSection = getElement("analysisResultSection");
+        setSidebarStatus("");
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/chats/${encodeURIComponent(conversationId)}`, {
+                credentials: "include"
+            });
+            const data = await parseJsonSafely(res);
+            if (!res.ok || !data?.success) {
+                if (res.status === 404) {
+                    activeConversationId = null;
+                    syncChatUrl(null);
+                    renderChatSidebar();
+                    return;
+                }
+                setSidebarStatus(data?.error || data?.message || "Unable to load conversation.");
+                return;
+            }
+
+            const payload = data.data || data;
+            activeConversationId = conversationId;
+            syncChatUrl(conversationId);
+            renderChatSidebar();
+            closeMobileSidebar();
+
+            if (!options.skipThreadRender) {
+                renderChatThread(payload.messages || [], resultSection);
+            }
+            if (analyseMessage) {
+                analyseMessage.textContent = "";
+            }
+        } catch (_err) {
+            setSidebarStatus("Network error while loading conversation.");
+        }
+    }
+
+    function startNewChat() {
+        const resultSection = getElement("analysisResultSection");
+        const conversationElement = getElement("conversation");
+        activeConversationId = null;
+        currentReport = null;
+        syncChatUrl(null);
+        if (chatThread) {
+            chatThread.innerHTML = "";
+            chatThread.hidden = true;
+        }
+        if (resultSection) {
+            resultSection.innerHTML = "";
+            resultSection.hidden = true;
+        }
+        if (analyseMessage) {
+            analyseMessage.textContent = "";
+        }
+        renderChatSidebar();
+        closeMobileSidebar();
+        if (conversationElement) conversationElement.focus();
+    }
+
+    async function loadChatHistory() {
+        if (!chatHistoryList || !analysePage || !isLoggedIn()) return;
+        chatHistoryList.innerHTML = `<p class="muted chat-empty-text">Loading conversations...</p>`;
+        setSidebarStatus("");
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/chats`, {
+                credentials: "include"
+            });
+            const data = await parseJsonSafely(res);
+            if (!res.ok || !data?.success) {
+                chatHistoryList.innerHTML = `<p class="muted chat-empty-text">${escapeHTML(data?.error || data?.message || "Unable to load chat history.")}</p>`;
+                return;
+            }
+
+            chatConversations = (data.data && data.data.conversations) || data.conversations || [];
+            renderChatSidebar();
+
+            if (activeConversationId) {
+                const exists = chatConversations.some((c) => c.id === activeConversationId);
+                if (exists) {
+                    await openConversation(activeConversationId);
+                } else {
+                    activeConversationId = null;
+                    syncChatUrl(null);
+                }
+            }
+        } catch (_err) {
+            chatHistoryList.innerHTML = `<p class="muted chat-empty-text">Unable to reach server to load chat history.</p>`;
+        }
+    }
+
+    if (newChatBtn) {
+        newChatBtn.addEventListener("click", startNewChat);
+    }
+
+    if (chatSearchInput) {
+        chatSearchInput.addEventListener("input", renderChatSidebar);
+    }
+
+    if (analysePage && isLoggedIn()) {
+        loadChatHistory();
+    }
+
+    // =====================================
     // PREPARE BRIEF
     // =====================================
 
@@ -1422,6 +1760,9 @@ document.addEventListener("DOMContentLoaded", async function () {
 
             const formData = new FormData();
             formData.append("conversation", conversation);
+            if (activeConversationId) {
+                formData.append("conversationId", activeConversationId);
+            }
             attachments.forEach(function (attachment) {
                 formData.append("files", attachment.file);
             });
@@ -1454,6 +1795,13 @@ document.addEventListener("DOMContentLoaded", async function () {
                     return;
                 }
 
+                if (res.status === 401) {
+                    currentUser = null;
+                    updateNavbar();
+                    updateAnalyseAccess();
+                    return;
+                }
+
                 if (!res.ok || !data.success) {
                     if (analyseMessage) {
                         analyseMessage.textContent = data.error || "Analysis failed. Please try again.";
@@ -1462,7 +1810,12 @@ document.addEventListener("DOMContentLoaded", async function () {
                 }
 
                 if (analyseMessage) {
-                    analyseMessage.textContent = "Project brief generated and saved to your history.";
+                    analyseMessage.textContent = "Project brief generated and saved to your chat history.";
+                }
+
+                if (data.conversationId) {
+                    activeConversationId = data.conversationId;
+                    syncChatUrl(activeConversationId);
                 }
 
                 renderAnalysisResult(data, resultSection);
@@ -1478,6 +1831,11 @@ document.addEventListener("DOMContentLoaded", async function () {
                 });
                 attachments = [];
                 renderAttachments();
+
+                // Refresh sidebar & thread from Supabase so conversation persists across refreshes
+                if (activeConversationId) {
+                    await loadChatHistory();
+                }
 
                 if (resultSection) {
                     resultSection.scrollIntoView({ behavior: "smooth", block: "start" });

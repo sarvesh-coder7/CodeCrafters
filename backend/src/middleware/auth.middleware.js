@@ -27,6 +27,7 @@ async function authenticate(req, res, next) {
         }
 
         const meta = data.user.user_metadata || {};
+        req.accessToken = token;
         req.supabaseUser = data.user;
         req.user = {
             id: data.user.id,

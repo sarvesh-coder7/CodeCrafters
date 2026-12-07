@@ -13,6 +13,7 @@ const { verifySmtpConnection } = require("./services/emailService");
 
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
+const chatRoutes = require("./routes/chat.routes");
 const analysisRoutes = require("./routes/analysis.routes");
 const analyzerRoutes = require("./routes/analyzer.routes");
 const historyRoutes = require("./routes/history.routes");
@@ -71,6 +72,7 @@ app.get("/api/ai/health", (_req, res) => {
 // API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/chats", chatRoutes);
 app.use("/api/analyzer", analyzerRoutes);
 app.use("/api", analysisRoutes);
 app.use("/api", historyRoutes);

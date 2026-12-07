@@ -1,0 +1,104 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BriefReady | Login</title>
+  <script type="module" crossorigin src="/assets/script-BTZJyPqD.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/script-DYoyBMlo.css">
+</head>
+<body>
+
+<div class="background"></div>
+<div class="overlay"></div>
+
+<nav class="navbar">
+    <a href="index.html" class="logo">
+        <span class="logo-icon">B</span>
+        <span>BriefReady</span>
+    </a>
+
+    <div class="nav-links" id="navLinks">
+        <a href="index.html">Home</a>
+        <a href="about.html">About</a>
+        <a href="login.html">Login</a>
+        <a href="analysepage.html">Analyse</a>
+        <a href="history.html">History</a>
+        <a href="profile.html">Profile</a>
+    </div>
+
+    <div class="nav-user" id="navUser">
+        <a href="login.html" class="nav-login-button">LOGIN</a>
+    </div>
+
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+</nav>
+
+<main class="page-container narrow">
+    <section class="glass-card form-card">
+        <div class="page-heading">
+            <p class="eyebrow">WELCOME BACK</p>
+            <h1>Login</h1>
+            <p>Access your BriefReady account.</p>
+        </div>
+
+        <form id="loginForm">
+            <div class="form-group">
+                <label for="loginEmail">Email Address</label>
+                <input type="email" id="loginEmail" required
+                       placeholder="Enter your registered email">
+            </div>
+
+            <div class="form-group">
+                <label for="loginPassword">Password</label>
+                <input type="password" id="loginPassword" required
+                       placeholder="Enter your password">
+            </div>
+
+            <button class="main-btn full-btn" type="submit">LOGIN</button>
+            <p id="loginMessage" class="form-message" aria-live="polite"></p>
+        </form>
+
+        <div id="loginOtpSection" class="otp-section" hidden>
+            <h2 class="otp-heading">Verify Your Identity</h2>
+            <p class="otp-subtitle">We've sent a 6-digit login verification code to <strong id="loginOtpEmailDisplay"></strong>.</p>
+
+            <div class="otp-inputs" id="loginOtpInputs" role="group" aria-label="6-digit login verification code">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 1">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 2">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 3">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 4">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 5">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 6">
+            </div>
+
+            <p id="loginOtpTimer" class="otp-timer">Code expires in 05:00</p>
+
+            <button type="button" id="verifyLoginOtpBtn" class="main-btn full-btn">VERIFY &amp; LOGIN</button>
+
+            <div class="otp-actions">
+                <button type="button" id="resendLoginOtpBtn" class="secondary-btn">Resend OTP</button>
+                <button type="button" id="changeLoginAccountBtn" class="secondary-btn">Change Account</button>
+            </div>
+
+            <p id="loginOtpMessage" class="form-message" aria-live="polite"></p>
+        </div>
+
+        <p class="form-switch">
+            New to BriefReady?
+            <a href="registration.html">Create an account</a>
+        </p>
+
+        <p class="small-note">
+            Protected by BriefReady two-step email OTP verification.
+        </p>
+    </section>
+</main>
+
+<footer class="footer">
+    <p>© 2026 BRIEFREADY | TEAM MONARCH'S</p>
+</footer>
+
+</body>
+</html>

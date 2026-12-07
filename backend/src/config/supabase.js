@@ -32,6 +32,23 @@ const supabaseAdmin = createClient(
     clientOptions
 );
 
+function createUserClient(accessToken) {
+    if (!env.supabase.url || !env.supabase.publishableKey || !accessToken) {
+        const err = new Error("Authenticated Supabase user session is required.");
+        err.statusCode = 401;
+        throw err;
+    }
+
+    return createClient(env.supabase.url, env.supabase.publishableKey, {
+        ...clientOptions,
+        global: {
+            headers: {
+                Authorization: `Bearer ${accessToken}`
+            }
+        }
+    });
+}
+
 async function checkSupabaseHealth() {
     if (!env.supabase.url || !env.supabase.secretKey) {
         return {
@@ -62,5 +79,6 @@ async function checkSupabaseHealth() {
 module.exports = {
     supabase,
     supabaseAdmin,
+    createUserClient,
     checkSupabaseHealth
 };

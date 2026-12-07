@@ -1,3 +1,4 @@
+const { z } = require("zod");
 const env = require("../config/env");
 const { cleanupUploadedFiles } = require("../middleware/upload.middleware");
 const { validateUploadedFile } = require("../utils/fileValidation");
@@ -5,11 +6,57 @@ const { processDocument } = require("../services/documentProcessor");
 const { processImage } = require("../services/imageProcessor");
 const { analyzeRequirements } = require("../services/requirementAnalyzer");
 const { saveAnalysis } = require("../services/developerBriefService");
+const chatService = require("../services/chatService");
+const logger = require("../utils/logger");
+
+const uuidSchema = z.string().trim().uuid();
+
+function buildConversationContext(existingMessages, latestMessage) {
+    if (!Array.isArray(existingMessages) || existingMessages.length === 0) {
+        return latestMessage;
+    }
+
+    const priorNotes = existingMessages
+        .filter((m) => m.role === "user")
+        .slice(-5)
+        .map((m, idx) => `[Previous client message ${idx + 1}]: ${m.content}`);
+
+    if (!priorNotes.length) return latestMessage;
+    return `${priorNotes.join("\n\n")}\n\n[Latest client message]: ${latestMessage}`;
+}
 
 async function analyse(req, res, next) {
     const files = req.files || [];
     try {
         const conversation = typeof req.body.conversation === "string" ? req.body.conversation.trim() : "";
+        const rawConversationId = typeof req.body.conversationId === "string" ? req.body.conversationId.trim() : "";
+
+        let conversationId = null;
+        let existingMessages = [];
+
+        if (rawConversationId) {
+            const parsedId = uuidSchema.safeParse(rawConversationId);
+            if (!parsedId.success) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Invalid conversation ID."
+                });
+            }
+            conversationId = parsedId.data;
+            if (req.accessToken) {
+                const existing = await chatService.getConversationWithMessages({
+                    accessToken: req.accessToken,
+                    conversationId
+                });
+                if (!existing) {
+                    return res.status(404).json({
+                        success: false,
+                        error: "Conversation not found or access denied."
+                    });
+                }
+                existingMessages = existing.messages || [];
+            }
+        }
 
         if (!conversation && files.length === 0) {
             return res.status(400).json({
@@ -50,8 +97,10 @@ async function analyse(req, res, next) {
             }
         }
 
+        const combinedConversation = buildConversationContext(existingMessages, conversation);
+
         const { providerUsed, analysis } = await analyzeRequirements({
-            conversation,
+            conversation: combinedConversation,
             documents,
             images
         });
@@ -64,10 +113,35 @@ async function analyse(req, res, next) {
             providerUsed
         });
 
+        let savedConversation = null;
+        if (req.accessToken) {
+            try {
+                const chatResult = await chatService.saveChatExchange({
+                    accessToken: req.accessToken,
+                    userId: req.user.id,
+                    conversationId,
+                    titleSeed: analysis.projectTitle || conversation,
+                    attachmentNames,
+                    userMessageText: conversation,
+                    assistantPayload: {
+                        analysisId,
+                        providerUsed,
+                        ...analysis
+                    }
+                });
+                savedConversation = chatResult.conversation;
+            } catch (chatErr) {
+                logger.error("[analysis] Failed to save chat history to Supabase", chatErr.message);
+                throw chatErr;
+            }
+        }
+
         return res.json({
             success: true,
             analysisId,
             providerUsed,
+            conversationId: savedConversation ? savedConversation.id : conversationId,
+            conversationTitle: savedConversation ? savedConversation.title : null,
             ...analysis
         });
     } catch (err) {

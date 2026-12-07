@@ -1,0 +1,335 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>BriefReady | Analyse</title>
+
+  <script type="module" crossorigin src="/assets/script-BTZJyPqD.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/script-DYoyBMlo.css">
+</head>
+
+<body>
+
+    <!-- BACKGROUND -->
+    <div class="background"></div>
+    <div class="overlay"></div>
+
+    <!-- NAVBAR -->
+    <nav class="navbar">
+
+        <!-- LOGO -->
+        <a href="index.html" class="logo">
+            <span class="logo-icon">B</span>
+            <span>BriefReady</span>
+        </a>
+
+        <!-- NAVIGATION LINKS -->
+        <div class="nav-links" id="navLinks">
+
+            <a href="index.html">Home</a>
+
+            <a href="about.html">About</a>
+
+            <a href="login.html">Login</a>
+
+            <a href="analysepage.html" class="active">Analyse</a>
+
+            <a href="history.html">History</a>
+
+            <a href="profile.html">Profile</a>
+
+        </div>
+
+        <!-- LOGIN / PROFILE -->
+        <div class="nav-user" id="navUser">
+
+            <a href="login.html" class="nav-login-button">
+                LOGIN
+            </a>
+
+        </div>
+
+        <!-- MOBILE MENU -->
+        <button
+            class="menu-toggle"
+            id="menuToggle"
+            type="button"
+            aria-label="Toggle navigation"
+            aria-expanded="false"
+        >
+            ☰
+        </button>
+
+    </nav>
+
+
+    <!-- MAIN CONTENT -->
+    <main class="analyse-main">
+
+        <!-- LOGIN REQUIRED SECTION -->
+        <section
+            class="login-required"
+            id="loginRequired"
+            hidden
+        >
+
+            <div class="login-required-box">
+
+                <div class="login-required-icon">
+                    <span>🔒</span>
+                </div>
+
+                <p class="eyebrow">
+                    ACCESS REQUIRED
+                </p>
+
+                <h1>Login Required</h1>
+
+                <p>
+                    You need to log in before accessing the Analyse feature.
+                    Login to upload client conversations, add supporting
+                    documents and images, and prepare your project brief.
+                </p>
+
+                <a
+                    href="login.html?redirect=analysepage.html"
+                    class="btn"
+                >
+                    Login to Continue
+                    <span>→</span>
+                </a>
+
+                <p class="login-note">
+                    Don't have an account?
+                    <a href="registration.html">Create an account</a>
+                </p>
+
+            </div>
+
+        </section>
+
+
+        <!-- ANALYSE WORKSPACE -->
+        <!-- VISIBLE ONLY AFTER LOGIN -->
+        <div id="analyseContent" hidden>
+            <div class="analyse-shell">
+
+                <!-- CHAT HISTORY SIDEBAR -->
+                <aside class="chat-sidebar glass-card" id="chatSidebar" aria-label="Chat history">
+                    <div class="chat-sidebar-header">
+                        <button type="button" id="newChatBtn" class="secondary-btn chat-new-btn">
+                            + New Chat
+                        </button>
+                        <button type="button" id="closeSidebarBtn" class="chat-sidebar-close" aria-label="Close chat history">
+                            ×
+                        </button>
+                    </div>
+
+                    <div class="chat-sidebar-search">
+                        <input
+                            type="search"
+                            id="chatSearchInput"
+                            placeholder="Search chats..."
+                            aria-label="Search conversations"
+                        >
+                    </div>
+
+                    <p id="chatSidebarStatus" class="chat-sidebar-status muted" hidden></p>
+
+                    <div id="chatHistoryList" class="chat-history-list" aria-live="polite">
+                        <p class="muted chat-empty-text">Loading conversations...</p>
+                    </div>
+                </aside>
+
+                <div class="chat-sidebar-backdrop" id="chatSidebarBackdrop" hidden></div>
+
+                <!-- MAIN CHAT & BRIEF WORKSPACE -->
+                <div class="analyse-workspace-main">
+                    <div class="analyse-topbar">
+                        <button type="button" id="toggleSidebarBtn" class="secondary-btn chat-toggle-btn" aria-label="Toggle chat history">
+                            ☰ Chat History
+                        </button>
+                    </div>
+
+                    <!-- PAGE HEADING -->
+                    <section class="analyse-heading">
+
+                        <p class="eyebrow">
+                            YOUR SMART WORKSPACE
+                        </p>
+
+                        <h1>
+                            Analyse Your Conversation
+                        </h1>
+
+                        <p>
+                            Share your client conversation and supporting files.
+                            BriefReady is designed to help organize them into
+                            a clear project brief.
+                        </p>
+
+                    </section>
+
+                    <!-- CONVERSATION THREAD -->
+                    <section id="chatThread" class="chat-thread" hidden aria-live="polite"></section>
+
+                    <!-- CHAT WORKSPACE -->
+                    <section class="chat-workspace">
+
+                        <form id="analyseForm">
+
+                            <div class="composer">
+
+                                <!-- CONVERSATION INPUT -->
+                                <textarea
+                                    id="conversation"
+                                    placeholder="Enter or paste your client conversation here..."
+                                    rows="7"
+                                ></textarea>
+
+
+                                <!-- ATTACHMENT PREVIEW -->
+                                <div
+                                    id="attachmentPreview"
+                                    class="attachment-preview"
+                                ></div>
+
+
+                                <!-- COMPOSER TOOLBAR -->
+                                <div class="composer-toolbar">
+
+                                    <!-- UPLOAD CONTROL -->
+                                    <div class="upload-control">
+
+                                        <button
+                                            type="button"
+                                            class="plus-button"
+                                            id="uploadMenuButton"
+                                            aria-label="Add attachments"
+                                            aria-expanded="false"
+                                        >
+                                            +
+                                        </button>
+
+
+                                        <!-- UPLOAD MENU -->
+                                        <div
+                                            class="upload-menu"
+                                            id="uploadMenu"
+                                            hidden
+                                        >
+
+                                            <button
+                                                type="button"
+                                                id="chooseImage"
+                                            >
+                                                <span>▧</span>
+                                                Add Images
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                id="chooseDocument"
+                                            >
+                                                <span>▤</span>
+                                                Add Documents
+                                            </button>
+
+                                        </div>
+
+
+                                        <!-- IMAGE INPUT -->
+                                        <input
+                                            type="file"
+                                            id="imageInput"
+                                            accept="image/jpeg,image/png,image/webp,image/gif"
+                                            multiple
+                                            hidden
+                                        >
+
+
+                                        <!-- DOCUMENT INPUT -->
+                                        <input
+                                            type="file"
+                                            id="documentInput"
+                                            accept=".pdf,.doc,.docx,.txt"
+                                            multiple
+                                            hidden
+                                        >
+
+                                    </div>
+
+
+                                    <!-- UPLOAD HINT -->
+                                    <span class="composer-hint">
+                                        Attach images or documents
+                                    </span>
+
+
+                                    <!-- PREPARE BUTTON -->
+                                    <button
+                                        type="submit"
+                                        class="send-button"
+                                        id="sendButton"
+                                        aria-label="Prepare brief"
+                                    >
+
+                                        <span>Prepare Brief</span>
+
+                                        <span class="send-arrow">
+                                            ↑
+                                        </span>
+
+                                    </button>
+
+                                </div>
+
+                            </div>
+
+
+                            <!-- FILE INFORMATION -->
+                            <p class="upload-info">
+                                Supported images: JPG, PNG, WEBP, GIF.
+                                Documents: PDF, DOC, DOCX, TXT.
+                                Maximum size: 10 MB per file.
+                            </p>
+
+
+                            <!-- STATUS MESSAGE -->
+                            <p
+                                id="analyseMessage"
+                                class="form-message"
+                                aria-live="polite"
+                            ></p>
+
+                        </form>
+
+                    </section>
+
+                    <!-- GENERATED BRIEF RESULTS -->
+                    <section id="analysisResultSection" class="glass-card" hidden style="margin-top: 28px; text-align: left;"></section>
+                </div>
+
+            </div>
+        </div>
+
+    </main>
+
+
+    <!-- FOOTER -->
+    <footer class="footer">
+
+        <p>
+            © 2026 BRIEFREADY | TEAM MONARCH'S
+        </p>
+
+    </footer>
+
+
+    <!-- JAVASCRIPT -->
+
+</body>
+</html>
