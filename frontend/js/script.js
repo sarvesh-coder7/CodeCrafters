@@ -176,9 +176,40 @@ document.addEventListener("DOMContentLoaded", async function () {
     const navLinks = getElement("navLinks");
 
     if (menuToggle && navLinks) {
+        let navBackdrop = getElement("navBackdrop");
+        if (!navBackdrop) {
+            navBackdrop = document.createElement("div");
+            navBackdrop.id = "navBackdrop";
+            navBackdrop.className = "nav-backdrop";
+            navBackdrop.setAttribute("aria-hidden", "true");
+            const navbar = menuToggle.closest(".navbar");
+            if (navbar && navbar.parentNode) {
+                navbar.parentNode.insertBefore(navBackdrop, navbar.nextSibling);
+            } else {
+                document.body.appendChild(navBackdrop);
+            }
+        }
+
+        function setMobileMenuOpen(isOpen) {
+            const nextState = Boolean(isOpen);
+            navLinks.classList.toggle("open", nextState);
+            navBackdrop.classList.toggle("open", nextState);
+            document.documentElement.classList.toggle("nav-menu-open", nextState);
+            document.body.classList.toggle("nav-menu-open", nextState);
+            menuToggle.setAttribute("aria-expanded", nextState ? "true" : "false");
+            menuToggle.setAttribute("aria-label", nextState ? "Close navigation" : "Toggle navigation");
+            menuToggle.textContent = nextState ? "✕" : "☰";
+        }
+
+        menuToggle.setAttribute("aria-controls", "navLinks");
+        setMobileMenuOpen(false);
 
         menuToggle.addEventListener("click", function () {
-            navLinks.classList.toggle("open");
+            setMobileMenuOpen(!navLinks.classList.contains("open"));
+        });
+
+        navBackdrop.addEventListener("click", function () {
+            setMobileMenuOpen(false);
         });
 
         navLinks.querySelectorAll("a").forEach(link => {
@@ -190,9 +221,22 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
 
             link.addEventListener("click", function () {
-                navLinks.classList.remove("open");
+                setMobileMenuOpen(false);
             });
 
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && navLinks.classList.contains("open")) {
+                setMobileMenuOpen(false);
+                menuToggle.focus();
+            }
+        });
+
+        window.addEventListener("resize", function () {
+            if (window.innerWidth > 800 && navLinks.classList.contains("open")) {
+                setMobileMenuOpen(false);
+            }
         });
     }
 
