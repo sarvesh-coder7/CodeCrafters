@@ -133,16 +133,21 @@ test.after(async () => {
     }
 });
 
-test("buildOtpEmail renders registration and login subjects safely", () => {
-    const regMail = buildOtpEmail({ purpose: "registration", otp: "123456", fullName: "Alice <Test>" });
-    assert.equal(regMail.subject, "Verify Your Email – BriefReady");
-    assert.ok(regMail.html.includes("123456"));
+test("buildOtpEmail renders registration, login, and resend subjects with cream/gold layout", () => {
+    const regMail = buildOtpEmail({ purpose: "registration", otp: "123456", fullName: "Alice <Test>", expiryMinutes: 5 });
+    assert.equal(regMail.subject, "Verify Your Email – Welcome to BriefReady");
+    assert.ok(regMail.html.includes("1 2 3 4 5 6"));
+    assert.ok(regMail.html.includes("#F7F5F0"));
+    assert.ok(regMail.html.includes("#C5A15A"));
     assert.ok(regMail.html.includes("5 minutes"));
     assert.equal(regMail.html.includes("<Test>"), false);
 
-    const loginMail = buildOtpEmail({ purpose: "login", otp: "654321", fullName: "Alice" });
+    const loginMail = buildOtpEmail({ purpose: "login", otp: "654321", fullName: "Alice", expiryMinutes: 5 });
     assert.equal(loginMail.subject, "Your BriefReady Login Verification Code");
-    assert.ok(loginMail.html.includes("654321"));
+    assert.ok(loginMail.html.includes("6 5 4 3 2 1"));
+
+    const resendMail = buildOtpEmail({ purpose: "login", otp: "112233", fullName: "Alice", isResend: true, expiryMinutes: 5 });
+    assert.equal(resendMail.subject, "Your New BriefReady Verification Code");
 });
 
 test("otpService hashes OTP, enforces 5 attempts, expiry, cooldown, and single-use", () => {
@@ -200,8 +205,8 @@ test("Complete Registration + Login OTP flow via HTTP routes", async () => {
     assert.ok(regData.data.challengeId);
 
     const regMail = sentEmails.at(-1);
-    assert.equal(regMail.subject, "Verify Your Email – BriefReady");
-    const regOtp = regMail.text.match(/Verification Code:\s*(\d{6})/)[1];
+    assert.equal(regMail.subject, "Verify Your Email – Welcome to BriefReady");
+    const regOtp = regMail.text.match(/Your Verification Code:\s*(\d{6})/)[1];
 
     // 2. Unverified account cannot log in yet
     const blockedLogin = await fetch(`${baseUrl}/api/auth/login`, {
@@ -275,7 +280,7 @@ test("Complete Registration + Login OTP flow via HTTP routes", async () => {
 
     const loginMail = sentEmails.at(-1);
     assert.equal(loginMail.subject, "Your BriefReady Login Verification Code");
-    const loginOtp = loginMail.text.match(/Verification Code:\s*(\d{6})/)[1];
+    const loginOtp = loginMail.text.match(/Your Verification Code:\s*(\d{6})/)[1];
 
     // 9. Resend login OTP within 60s returns 429; bypassing timestamp allows resend
     const resendTooFast = await fetch(`${baseUrl}/api/auth/resend-login-otp`, {
@@ -293,7 +298,9 @@ test("Complete Registration + Login OTP flow via HTTP routes", async () => {
     });
     assert.equal(resendOk.status, 200);
     const resendOkData = await resendOk.json();
-    const resentOtp = sentEmails.at(-1).text.match(/Verification Code:\s*(\d{6})/)[1];
+    const resentMail = sentEmails.at(-1);
+    assert.equal(resentMail.subject, "Your New BriefReady Verification Code");
+    const resentOtp = resentMail.text.match(/Your Verification Code:\s*(\d{6})/)[1];
 
     // Old OTP is now invalidated
     const oldOtpAttempt = await fetch(`${baseUrl}/api/auth/verify-login-otp`, {

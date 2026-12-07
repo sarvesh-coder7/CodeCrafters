@@ -59,9 +59,9 @@ async function verifySmtpConnection() {
     }
 }
 
-async function sendOtpEmail({ to, otp, purpose, fullName = "" }) {
+async function sendOtpEmail({ to, otp, purpose, fullName = "", isResend = false, expiryMinutes = 5 }) {
     const transporter = getTransporter();
-    const { subject, html, text } = buildOtpEmail({ purpose, otp, fullName });
+    const { subject, html, text } = buildOtpEmail({ purpose, otp, fullName, isResend, expiryMinutes });
 
     const fromAddress = env.smtp.senderEmail || env.smtp.user;
     const fromName = env.smtp.senderName || "BriefReady";

@@ -184,7 +184,8 @@ async function register(req, res, next) {
                 to: data.email,
                 otp: challenge.otp,
                 purpose: "registration",
-                fullName: data.name
+                fullName: data.name,
+                expiryMinutes: Math.max(1, Math.round(otpService.OTP_EXPIRY_MS / 60000))
             });
         } catch (emailErr) {
             otpService.invalidateChallenge(challenge.challengeId);
@@ -331,7 +332,9 @@ async function resendRegistrationOtp(req, res, next) {
                 to: email,
                 otp: challenge.otp,
                 purpose: "registration",
-                fullName
+                fullName,
+                isResend: true,
+                expiryMinutes: Math.max(1, Math.round(otpService.OTP_EXPIRY_MS / 60000))
             });
         } catch (emailErr) {
             otpService.invalidateChallenge(challenge.challengeId);
@@ -391,7 +394,8 @@ async function login(req, res, next) {
                 to: email,
                 otp: challenge.otp,
                 purpose: "login",
-                fullName: data.user.user_metadata?.full_name || ""
+                fullName: data.user.user_metadata?.full_name || "",
+                expiryMinutes: Math.max(1, Math.round(otpService.OTP_EXPIRY_MS / 60000))
             });
         } catch (emailErr) {
             otpService.invalidateChallenge(challenge.challengeId);
@@ -490,7 +494,9 @@ async function resendLoginOtp(req, res, next) {
                 to: email,
                 otp: challenge.otp,
                 purpose: "login",
-                fullName
+                fullName,
+                isResend: true,
+                expiryMinutes: Math.max(1, Math.round(otpService.OTP_EXPIRY_MS / 60000))
             });
         } catch (emailErr) {
             otpService.invalidateChallenge(challenge.challengeId);
