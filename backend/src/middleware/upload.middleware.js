@@ -1,14 +1,24 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const multer = require("multer");
 const env = require("../config/env");
 const { ALLOWED_IMAGE_MIMES, ALLOWED_DOC_MIMES } = require("../utils/fileValidation");
 
-const TMP_UPLOAD_DIR = path.resolve(__dirname, "../../uploads/tmp");
+let TMP_UPLOAD_DIR = process.env.VERCEL
+    ? path.join(os.tmpdir(), "briefready-uploads")
+    : path.resolve(__dirname, "../../uploads/tmp");
 
-if (!fs.existsSync(TMP_UPLOAD_DIR)) {
-    fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+try {
+    if (!fs.existsSync(TMP_UPLOAD_DIR)) {
+        fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+    }
+} catch (_err) {
+    TMP_UPLOAD_DIR = path.join(os.tmpdir(), "briefready-uploads");
+    if (!fs.existsSync(TMP_UPLOAD_DIR)) {
+        fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+    }
 }
 
 const storage = multer.diskStorage({

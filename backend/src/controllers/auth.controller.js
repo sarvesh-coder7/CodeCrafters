@@ -57,11 +57,15 @@ function formatSupabaseUser(user) {
     };
 }
 
-function setAuthCookie(res, accessToken) {
+function isHttpsRequest(req) {
+    return Boolean(req?.secure || req?.headers?.["x-forwarded-proto"] === "https");
+}
+
+function setAuthCookie(req, res, accessToken) {
     res.cookie(COOKIE_NAME, accessToken, {
         httpOnly: true,
         sameSite: "lax",
-        secure: env.nodeEnv === "production",
+        secure: isHttpsRequest(req),
         maxAge: 7 * 24 * 60 * 60 * 1000,
         path: "/"
     });
@@ -282,7 +286,7 @@ async function verifyRegistrationOtp(req, res, next) {
                 });
                 if (!signInErr && sessionData?.session?.access_token) {
                     accessToken = sessionData.session.access_token;
-                    setAuthCookie(res, accessToken);
+                    setAuthCookie(req, res, accessToken);
                 }
             } catch (signInCatchErr) {
                 logger.warn("[auth] Post-registration auto-login warning", signInCatchErr.message);
@@ -450,7 +454,7 @@ async function verifyLoginOtp(req, res, next) {
             });
         }
 
-        setAuthCookie(res, accessToken);
+        setAuthCookie(req, res, accessToken);
 
         const formattedUser = formatSupabaseUser(data.user);
         return sendSuccess(res, {
@@ -526,11 +530,11 @@ function me(req, res) {
     });
 }
 
-function logout(_req, res) {
+function logout(req, res) {
     res.clearCookie(COOKIE_NAME, {
         httpOnly: true,
         sameSite: "lax",
-        secure: env.nodeEnv === "production",
+        secure: isHttpsRequest(req),
         path: "/"
     });
 

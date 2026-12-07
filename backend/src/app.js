@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
@@ -21,6 +22,9 @@ const notFoundHandler = require("./middleware/notFound.middleware");
 const { errorHandler } = require("./middleware/error.middleware");
 
 const app = express();
+
+// Trust Vercel / reverse-proxy headers so rate limiting and req.secure work in production
+app.set("trust proxy", 1);
 
 app.use(
     helmet({
@@ -80,8 +84,13 @@ app.use("/api", historyRoutes);
 // 404 for unknown API routes
 app.use("/api/*", notFoundHandler);
 
-// Serve existing frontend static files
-const frontendRoot = path.resolve(__dirname, "../../frontend");
+// Serve built frontend if present, falling back to source frontend/
+const frontendCandidates = [
+    path.resolve(__dirname, "../../frontend/dist"),
+    path.resolve(__dirname, "../../dist"),
+    path.resolve(__dirname, "../../frontend")
+];
+const frontendRoot = frontendCandidates.find((p) => fs.existsSync(p)) || frontendCandidates[2];
 app.use(express.static(frontendRoot));
 
 // Centralized error handler

@@ -1,9 +1,11 @@
 
-import {
-    normalizeBriefReport,
-    renderMixedBriefReport,
-    attachBriefPDFExport
-} from "./services/brief-report-export.js";
+let briefExportModulePromise = null;
+function loadBriefExportModule() {
+    if (!briefExportModulePromise) {
+        briefExportModulePromise = import("./services/brief-report-export.js");
+    }
+    return briefExportModulePromise;
+}
 
 const envApiBaseUrl = (import.meta.env && import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL : "")
     .trim()
@@ -116,6 +118,8 @@ document.addEventListener("DOMContentLoaded", async function () {
             if (analyseContent) {
                 analyseContent.hidden = true;
             }
+
+            window.location.replace("login.html?redirect=analysepage.html");
         }
     }
 
@@ -203,12 +207,9 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                 if (!isLoggedIn()) {
 
-                    // Allow the Analyse page to open.
-                    // It will display the login information section.
-
                     event.preventDefault();
 
-                    window.location.href = "analysepage.html";
+                    window.location.href = "login.html?redirect=analysepage.html";
                 }
 
             });
@@ -1337,8 +1338,14 @@ document.addEventListener("DOMContentLoaded", async function () {
         };
     }
 
-    function renderAnalysisResult(data, container) {
+    async function renderAnalysisResult(data, container) {
         if (!container) return;
+
+        const {
+            normalizeBriefReport,
+            renderMixedBriefReport,
+            attachBriefPDFExport
+        } = await loadBriefExportModule();
 
         const isHistory = container.id === "historyDetailSection";
         const canonicalReport = normalizeBriefReport(
@@ -1508,12 +1515,12 @@ document.addEventListener("DOMContentLoaded", async function () {
         chatThread.hidden = false;
 
         chatThread.querySelectorAll(".chat-turn__load-btn").forEach((btn) => {
-            btn.addEventListener("click", () => {
+            btn.addEventListener("click", async () => {
                 const idx = Number(btn.dataset.msgIndex);
                 const msg = messages[idx];
                 const parsed = msg ? parseAssistantMessage(msg.content) : null;
                 if (parsed && resultSection) {
-                    renderAnalysisResult(parsed, resultSection);
+                    await renderAnalysisResult(parsed, resultSection);
                     resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
                 }
             });
@@ -1818,7 +1825,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     syncChatUrl(activeConversationId);
                 }
 
-                renderAnalysisResult(data, resultSection);
+                await renderAnalysisResult(data, resultSection);
 
                 // Clear input text and uploaded attachments only after a successful response
                 if (conversationElement) {
@@ -1898,7 +1905,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                             const detailData = await detailRes.json();
                             if (detailRes.ok && detailData.success) {
                                 const detailSection = getElement("historyDetailSection");
-                                renderAnalysisResult({ ...detailData.item.result, providerUsed: detailData.item.providerUsed }, detailSection);
+                                await renderAnalysisResult({ ...detailData.item.result, providerUsed: detailData.item.providerUsed }, detailSection);
                                 detailSection.scrollIntoView({ behavior: "smooth", block: "start" });
                             }
                         });

@@ -1,15 +1,28 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
 const env = require("./env");
 
-const dbPath = path.isAbsolute(env.databaseUrl)
+let dbPath = path.isAbsolute(env.databaseUrl)
     ? env.databaseUrl
     : path.resolve(__dirname, "../../", env.databaseUrl);
 
-const dbDir = path.dirname(dbPath);
-if (!fs.existsSync(dbDir)) {
-    fs.mkdirSync(dbDir, { recursive: true });
+if (process.env.VERCEL) {
+    dbPath = path.join(os.tmpdir(), "briefready.db");
+}
+
+let dbDir = path.dirname(dbPath);
+try {
+    if (!fs.existsSync(dbDir)) {
+        fs.mkdirSync(dbDir, { recursive: true });
+    }
+} catch (_err) {
+    dbPath = path.join(os.tmpdir(), "briefready.db");
+    dbDir = path.dirname(dbPath);
+    if (!fs.existsSync(dbDir)) {
+        fs.mkdirSync(dbDir, { recursive: true });
+    }
 }
 
 const db = new DatabaseSync(dbPath);
