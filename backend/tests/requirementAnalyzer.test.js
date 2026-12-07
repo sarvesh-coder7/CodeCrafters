@@ -81,6 +81,18 @@ test("analyzeRequirements handles Royal Heritage Residency brief and strips unkn
     assert.equal(result.analysis.sourceEvidence[0].pageNumber, null); // "null" sanitized
     assert.equal(result.analysis.sourceEvidence[0].verified, true);
     assert.ok(result.analysis.clientQuestions.length >= 2); // derived from grouped/missing
+    assert.ok(result.analysis.report);
+    assert.equal(result.analysis.report.sections[0].title, "1. Project Explanation");
+    assert.ok(result.analysis.report.sections.length >= 15);
+    assert.equal(
+        result.analysis.report.sections.some((s) => /executive\s+summary/i.test(s.title)),
+        false
+    );
+    const sec11 = result.analysis.report.sections.find((s) => s.title.startsWith("11. Security"));
+    assert.ok(sec11);
+    assert.ok(sec11.blocks.some((b) => b.type === "paragraph"));
+    assert.ok(sec11.blocks.some((b) => b.type === "table"));
+    assert.ok(sec11.blocks.some((b) => b.type === "callout"));
 });
 
 test("analyzeRequirements combines conversation and multiple documents", async () => {
@@ -137,4 +149,35 @@ test("formatAnalysisBrief derives clientQuestions when missing is populated but 
         clientQuestions: []
     });
     assert.equal(formatted.clientQuestions.length, 2);
+});
+
+test("formatAnalysisBrief builds canonical mixed-format SRS report starting with 1. Project Explanation", () => {
+    const formatted = formatAnalysisBrief({
+        projectTitle: "Royal Heritage Residency Website",
+        projectOverview: "A boutique hotel website with online room booking and restaurant showcase.",
+        projectObjective: "Enable guests to view rooms, check availability, and reserve stays online.",
+        confirmed: ["Online room booking", "Staff admin dashboard"],
+        unclear: [],
+        missing: ["Preferred payment gateway", "Room categories and nightly pricing"],
+        functionalRequirements: ["Room availability search", "Online reservation checkout"],
+        pagesAndModules: ["Home Page", "Rooms & Booking Page", "Staff Admin Dashboard"],
+        deliverables: ["Responsive Web Application", "Backend API"],
+        suggestionsNotConfirmed: ["Automated booking confirmation emails"],
+        clientQuestions: []
+    });
+
+    assert.ok(formatted.report);
+    assert.ok(Array.isArray(formatted.report.sections));
+    assert.equal(formatted.report.sections[0].title, "1. Project Explanation");
+    assert.equal(
+        formatted.report.sections.some((s) => /executive\s+summary|project\s+summary/i.test(s.title)),
+        false
+    );
+
+    const securitySection = formatted.report.sections.find((s) => s.title.includes("Security and Privacy"));
+    assert.ok(securitySection);
+    assert.ok(securitySection.blocks.some((b) => b.type === "paragraph"));
+    assert.ok(securitySection.blocks.some((b) => b.type === "table"));
+    assert.ok(securitySection.blocks.some((b) => b.type === "list" && b.ordered === true));
+    assert.ok(securitySection.blocks.some((b) => b.type === "callout"));
 });

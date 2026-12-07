@@ -1066,3 +1066,336 @@ a {
         margin-left: auto;
     }
 }
+
+/* =================================
+   MIXED SRS BRIEF REPORT
+================================= */
+
+.brief-report-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.brief-report-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.brief-report__title {
+    font-size: 1.55rem;
+    margin-bottom: 6px;
+    color: #ffffff;
+}
+
+.brief-report__metadata {
+    font-size: 0.85rem;
+    color: #b8c2cc;
+    margin-bottom: 18px;
+}
+
+.brief-report__section {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.brief-report__section-title {
+    font-size: 1.15rem;
+    margin-bottom: 10px;
+    color: #ffffff;
+    letter-spacing: 0.3px;
+}
+
+.brief-report__paragraph {
+    margin-bottom: 10px;
+    line-height: 1.7;
+    color: #e4e8ee;
+}
+
+.brief-report__list {
+    margin: 8px 0 14px 22px;
+    line-height: 1.68;
+    color: #e4e8ee;
+}
+
+.brief-report__list li {
+    margin-bottom: 6px;
+}
+
+.brief-report__callout {
+    margin: 12px 0 14px;
+    padding: 12px 14px;
+    border-left: 3px solid rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+}
+
+.brief-report__callout-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 0.88rem;
+    color: #ffffff;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.brief-report__table-title {
+    font-size: 0.96rem;
+    margin: 12px 0 6px;
+    color: #ffffff;
+}
+
+.brief-report__table-note {
+    font-size: 0.84rem;
+    color: #b8c2cc;
+    margin-bottom: 6px;
+}
+
+.brief-report__table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    margin: 8px 0 14px;
+}
+
+.brief-report__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.brief-report__table th,
+.brief-report__table td {
+    padding: 9px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    text-align: left;
+    vertical-align: top;
+}
+
+.brief-report__table th {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.brief-report__table tbody tr:nth-child(even) {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+/* =================================
+   MIXED SRS BRIEF REPORT
+================================= */
+
+.brief-report-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.brief-report-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+
+.brief-report {
+    color: #f3f4f6;
+    line-height: 1.7;
+}
+
+.brief-report__title {
+    font-size: 1.55rem;
+    margin-bottom: 6px;
+    color: #ffffff;
+}
+
+.brief-report__metadata {
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.65);
+    margin-bottom: 18px;
+}
+
+.brief-report__section {
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.brief-report__section-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 10px;
+}
+
+.brief-report__paragraph {
+    margin-bottom: 10px;
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 0.96rem;
+}
+
+.brief-report__list {
+    margin: 8px 0 14px 22px;
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.brief-report__list li {
+    margin-bottom: 6px;
+}
+
+.brief-report__callout {
+    margin: 14px 0;
+    padding: 12px 16px;
+    border-left: 3px solid #60a5fa;
+    background: rgba(96, 165, 250, 0.08);
+    border-radius: 6px;
+}
+
+.brief-report__callout-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 0.85rem;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #93c5fd;
+}
+
+.brief-report__table-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    margin: 14px 0 6px;
+    color: #e5e7eb;
+}
+
+.brief-report__table-note {
+    font-size: 0.82rem;
+    color: rgba(255, 255, 255, 0.65);
+    margin-bottom: 6px;
+}
+
+.brief-report__table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    margin-bottom: 16px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.brief-report__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+    text-align: left;
+}
+
+.brief-report__table th,
+.brief-report__table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    vertical-align: top;
+}
+
+.brief-report__table thead th {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.brief-report__table tbody tr:nth-child(even) {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+/* =================================
+   EMAIL OTP VERIFICATION
+================================= */
+
+.otp-section {
+    margin-top: 8px;
+    text-align: center;
+}
+
+.otp-heading {
+    font-size: 1.4rem;
+    margin-bottom: 8px;
+    color: #ffffff;
+}
+
+.otp-subtitle {
+    font-size: 0.92rem;
+    color: #c8d0da;
+    line-height: 1.5;
+    margin-bottom: 18px;
+}
+
+.otp-inputs {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.otp-digit {
+    width: 46px;
+    height: 52px;
+    text-align: center;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.otp-digit:focus {
+    border-color: #ffffff;
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.otp-timer {
+    font-size: 0.85rem;
+    color: #b8c2cc;
+    margin-bottom: 16px;
+}
+
+.otp-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.otp-actions .secondary-btn {
+    flex: 1;
+}
+
+@media (max-width: 480px) {
+    .otp-inputs {
+        gap: 6px;
+    }
+
+    .otp-digit {
+        width: 40px;
+        height: 46px;
+        font-size: 1.15rem;
+    }
+
+    .otp-actions {
+        flex-direction: column;
+    }
+}
+

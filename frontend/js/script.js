@@ -1,4 +1,10 @@
 
+import {
+    normalizeBriefReport,
+    renderMixedBriefReport,
+    attachBriefPDFExport
+} from "./services/brief-report-export.js";
+
 const API_BASE_URL = window.location.protocol === "file:" ? "http://localhost:5000" : "";
 
 async function parseJsonSafely(res) {
@@ -14,6 +20,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     const getElement = id => document.getElementById(id);
 
     let currentUser = null;
+    let currentReport = null;
+    let currentHistoryReport = null;
 
     function escapeHTML(value) {
         return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -245,12 +253,160 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
 
     // =====================================
+    // OTP HELPERS (REGISTRATION & LOGIN)
+    // =====================================
+
+    function setupOtpInputs(container, onSubmitTrigger) {
+        if (!container) {
+            return {
+                getValue: () => "",
+                clear: () => {},
+                focusFirst: () => {}
+            };
+        }
+
+        const inputs = Array.from(container.querySelectorAll(".otp-digit"));
+
+        inputs.forEach((input, idx) => {
+            input.addEventListener("input", () => {
+                const digit = input.value.replace(/\D/g, "").slice(-1);
+                input.value = digit;
+                if (digit && idx < inputs.length - 1) {
+                    inputs[idx + 1].focus();
+                }
+            });
+
+            input.addEventListener("keydown", (event) => {
+                if (event.key === "Backspace" && !input.value && idx > 0) {
+                    inputs[idx - 1].value = "";
+                    inputs[idx - 1].focus();
+                    event.preventDefault();
+                } else if (event.key === "ArrowLeft" && idx > 0) {
+                    inputs[idx - 1].focus();
+                    event.preventDefault();
+                } else if (event.key === "ArrowRight" && idx < inputs.length - 1) {
+                    inputs[idx + 1].focus();
+                    event.preventDefault();
+                } else if (event.key === "Enter" && typeof onSubmitTrigger === "function") {
+                    const code = inputs.map(i => i.value).join("");
+                    if (code.length === 6) {
+                        onSubmitTrigger();
+                    }
+                }
+            });
+
+            input.addEventListener("paste", (event) => {
+                const pasted = (event.clipboardData || window.clipboardData)?.getData("text") || "";
+                const digits = pasted.replace(/\D/g, "").slice(0, inputs.length);
+                if (!digits) return;
+                event.preventDefault();
+                inputs.forEach((box, boxIdx) => {
+                    box.value = digits[boxIdx] || "";
+                });
+                const nextIdx = Math.min(digits.length, inputs.length - 1);
+                inputs[nextIdx].focus();
+            });
+        });
+
+        return {
+            getValue: () => inputs.map(i => i.value.trim()).join(""),
+            clear: () => inputs.forEach(i => { i.value = ""; }),
+            focusFirst: () => { if (inputs[0]) inputs[0].focus(); }
+        };
+    }
+
+    function createOtpTimerController(timerEl, resendBtn, onExpire) {
+        let expiryInterval = null;
+        let cooldownInterval = null;
+
+        function formatSeconds(total) {
+            const mins = String(Math.floor(total / 60)).padStart(2, "0");
+            const secs = String(total % 60).padStart(2, "0");
+            return `${mins}:${secs}`;
+        }
+
+        function stop() {
+            if (expiryInterval) clearInterval(expiryInterval);
+            if (cooldownInterval) clearInterval(cooldownInterval);
+            expiryInterval = null;
+            cooldownInterval = null;
+        }
+
+        function start(expiresInSeconds = 300, resendCooldownSeconds = 60) {
+            stop();
+            let remainingExpiry = Math.max(0, Number(expiresInSeconds) || 300);
+            let remainingCooldown = Math.max(0, Number(resendCooldownSeconds) || 60);
+
+            const renderExpiry = () => {
+                if (!timerEl) return;
+                if (remainingExpiry <= 0) {
+                    timerEl.textContent = "Verification code expired. Please resend OTP.";
+                    if (typeof onExpire === "function") onExpire();
+                } else {
+                    timerEl.textContent = `Code expires in ${formatSeconds(remainingExpiry)}`;
+                }
+            };
+
+            const renderCooldown = () => {
+                if (!resendBtn) return;
+                if (remainingCooldown <= 0) {
+                    resendBtn.disabled = false;
+                    resendBtn.textContent = "Resend OTP";
+                } else {
+                    resendBtn.disabled = true;
+                    resendBtn.textContent = `Resend OTP (${remainingCooldown}s)`;
+                }
+            };
+
+            renderExpiry();
+            renderCooldown();
+
+            expiryInterval = setInterval(() => {
+                remainingExpiry -= 1;
+                renderExpiry();
+                if (remainingExpiry <= 0) {
+                    clearInterval(expiryInterval);
+                    expiryInterval = null;
+                }
+            }, 1000);
+
+            if (remainingCooldown > 0) {
+                cooldownInterval = setInterval(() => {
+                    remainingCooldown -= 1;
+                    renderCooldown();
+                    if (remainingCooldown <= 0) {
+                        clearInterval(cooldownInterval);
+                        cooldownInterval = null;
+                    }
+                }, 1000);
+            }
+        }
+
+        return { start, stop };
+    }
+
+    // =====================================
     // REGISTRATION
     // =====================================
 
     const registrationForm = getElement("registrationForm");
+    const registrationOtpSection = getElement("registrationOtpSection");
 
     if (registrationForm) {
+
+        let pendingRegState = { challengeId: "", email: "" };
+        const verifyRegBtn = getElement("verifyRegOtpBtn");
+        const resendRegBtn = getElement("resendRegOtpBtn");
+        const changeRegBtn = getElement("changeRegEmailBtn");
+        const regOtpMessage = getElement("regOtpMessage");
+        const regOtpEmailDisplay = getElement("regOtpEmailDisplay");
+        const regOtpTimerEl = getElement("regOtpTimer");
+
+        const regOtpInputs = setupOtpInputs(getElement("regOtpInputs"), () => {
+            if (verifyRegBtn && !verifyRegBtn.disabled) verifyRegBtn.click();
+        });
+
+        const regTimers = createOtpTimerController(regOtpTimerEl, resendRegBtn);
 
         registrationForm.addEventListener("submit", async function (event) {
 
@@ -296,11 +452,11 @@ document.addEventListener("DOMContentLoaded", async function () {
                 password
             };
 
-            message.textContent = "Creating account...";
+            message.textContent = "Sending verification code...";
             if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.dataset.originalText = submitBtn.textContent;
-                submitBtn.textContent = "CREATING ACCOUNT...";
+                submitBtn.textContent = "SENDING OTP...";
             }
 
             try {
@@ -321,17 +477,30 @@ document.addEventListener("DOMContentLoaded", async function () {
                 }
 
                 if (!res.ok || !data.success) {
-                    message.textContent = data.error || "Registration failed.";
+                    message.textContent = data.error || data.message || "Registration failed.";
                     return;
                 }
 
-                currentUser = data.user;
-                message.textContent = "Account created successfully!";
-                updateNavbar();
+                if (data.requiresOtp && registrationOtpSection) {
+                    const otpData = data.data || {};
+                    pendingRegState = {
+                        challengeId: otpData.challengeId || "",
+                        email: otpData.email || email
+                    };
+                    if (regOtpEmailDisplay) regOtpEmailDisplay.textContent = pendingRegState.email;
+                    if (regOtpMessage) regOtpMessage.textContent = "";
+                    regOtpInputs.clear();
+                    registrationForm.hidden = true;
+                    registrationOtpSection.hidden = false;
+                    regTimers.start(otpData.expiresInSeconds, otpData.resendCooldownSeconds);
+                    regOtpInputs.focusFirst();
+                    return;
+                }
 
+                message.textContent = "Your account has been created successfully!";
                 setTimeout(function () {
-                    window.location.href = "profile.html";
-                }, 500);
+                    window.location.href = "login.html";
+                }, 800);
             } catch (error) {
                 message.textContent = "Unable to connect to the server. Please try again.";
             } finally {
@@ -342,6 +511,100 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
 
         });
+
+        if (verifyRegBtn) {
+            verifyRegBtn.addEventListener("click", async function () {
+                const otp = regOtpInputs.getValue();
+                if (!/^\d{6}$/.test(otp)) {
+                    if (regOtpMessage) regOtpMessage.textContent = "Please enter the 6-digit verification code.";
+                    return;
+                }
+
+                verifyRegBtn.disabled = true;
+                verifyRegBtn.textContent = "VERIFYING...";
+                if (regOtpMessage) regOtpMessage.textContent = "Verifying your email...";
+
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/auth/verify-registration-otp`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({
+                            challengeId: pendingRegState.challengeId,
+                            email: pendingRegState.email,
+                            otp
+                        })
+                    });
+
+                    const data = await parseJsonSafely(res);
+                    if (!data || !res.ok || !data.success) {
+                        if (regOtpMessage) regOtpMessage.textContent = (data && (data.error || data.message)) || "Verification failed.";
+                        return;
+                    }
+
+                    regTimers.stop();
+                    currentUser = data.user || (data.data && data.data.user) || null;
+                    updateNavbar();
+                    if (regOtpMessage) regOtpMessage.textContent = "Your account has been created! Opening dashboard...";
+                    setTimeout(function () {
+                        window.location.href = "analysepage.html";
+                    }, 900);
+                } catch (_err) {
+                    if (regOtpMessage) regOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                } finally {
+                    verifyRegBtn.disabled = false;
+                    verifyRegBtn.textContent = "VERIFY EMAIL";
+                }
+            });
+        }
+
+        if (resendRegBtn) {
+            resendRegBtn.addEventListener("click", async function () {
+                resendRegBtn.disabled = true;
+                if (regOtpMessage) regOtpMessage.textContent = "Sending a new verification code...";
+
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/auth/resend-registration-otp`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({
+                            challengeId: pendingRegState.challengeId,
+                            email: pendingRegState.email
+                        })
+                    });
+
+                    const data = await parseJsonSafely(res);
+                    if (!data || !res.ok || !data.success) {
+                        if (regOtpMessage) regOtpMessage.textContent = (data && (data.error || data.message)) || "Could not resend verification code.";
+                        resendRegBtn.disabled = false;
+                        return;
+                    }
+
+                    const otpData = data.data || {};
+                    pendingRegState.challengeId = otpData.challengeId || pendingRegState.challengeId;
+                    regOtpInputs.clear();
+                    regOtpInputs.focusFirst();
+                    regTimers.start(otpData.expiresInSeconds, otpData.resendCooldownSeconds);
+                    if (regOtpMessage) regOtpMessage.textContent = "A new 6-digit verification code has been sent.";
+                } catch (_err) {
+                    if (regOtpMessage) regOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                    resendRegBtn.disabled = false;
+                }
+            });
+        }
+
+        if (changeRegBtn) {
+            changeRegBtn.addEventListener("click", function () {
+                regTimers.stop();
+                regOtpInputs.clear();
+                if (regOtpMessage) regOtpMessage.textContent = "";
+                if (registrationOtpSection) registrationOtpSection.hidden = true;
+                registrationForm.hidden = false;
+                const emailInput = getElement("email");
+                if (emailInput) emailInput.focus();
+            });
+        }
     }
 
     // =====================================
@@ -349,8 +612,23 @@ document.addEventListener("DOMContentLoaded", async function () {
     // =====================================
 
     const loginForm = getElement("loginForm");
+    const loginOtpSection = getElement("loginOtpSection");
 
     if (loginForm) {
+
+        let pendingLoginState = { challengeId: "", email: "" };
+        const verifyLoginBtn = getElement("verifyLoginOtpBtn");
+        const resendLoginBtn = getElement("resendLoginOtpBtn");
+        const changeLoginBtn = getElement("changeLoginAccountBtn");
+        const loginOtpMessage = getElement("loginOtpMessage");
+        const loginOtpEmailDisplay = getElement("loginOtpEmailDisplay");
+        const loginOtpTimerEl = getElement("loginOtpTimer");
+
+        const loginOtpInputs = setupOtpInputs(getElement("loginOtpInputs"), () => {
+            if (verifyLoginBtn && !verifyLoginBtn.disabled) verifyLoginBtn.click();
+        });
+
+        const loginTimers = createOtpTimerController(loginOtpTimerEl, resendLoginBtn);
 
         loginForm.addEventListener("submit", async function (event) {
 
@@ -377,11 +655,11 @@ document.addEventListener("DOMContentLoaded", async function () {
                 return;
             }
 
-            message.textContent = "Logging in...";
+            message.textContent = "Verifying credentials & sending code...";
             if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.dataset.originalText = submitBtn.textContent;
-                submitBtn.textContent = "LOGGING IN...";
+                submitBtn.textContent = "VERIFYING...";
             }
 
             try {
@@ -402,7 +680,23 @@ document.addEventListener("DOMContentLoaded", async function () {
                 }
 
                 if (!res.ok || !data.success) {
-                    message.textContent = data.error || "Invalid email or password.";
+                    message.textContent = data.error || data.message || "Invalid email or password.";
+                    return;
+                }
+
+                if (data.requiresOtp && loginOtpSection) {
+                    const otpData = data.data || {};
+                    pendingLoginState = {
+                        challengeId: otpData.challengeId || "",
+                        email: otpData.email || email
+                    };
+                    if (loginOtpEmailDisplay) loginOtpEmailDisplay.textContent = pendingLoginState.email;
+                    if (loginOtpMessage) loginOtpMessage.textContent = "";
+                    loginOtpInputs.clear();
+                    loginForm.hidden = true;
+                    loginOtpSection.hidden = false;
+                    loginTimers.start(otpData.expiresInSeconds, otpData.resendCooldownSeconds);
+                    loginOtpInputs.focusFirst();
                     return;
                 }
 
@@ -430,6 +724,108 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
 
         });
+
+        if (verifyLoginBtn) {
+            verifyLoginBtn.addEventListener("click", async function () {
+                const otp = loginOtpInputs.getValue();
+                if (!/^\d{6}$/.test(otp)) {
+                    if (loginOtpMessage) loginOtpMessage.textContent = "Please enter the 6-digit login verification code.";
+                    return;
+                }
+
+                verifyLoginBtn.disabled = true;
+                verifyLoginBtn.textContent = "VERIFYING...";
+                if (loginOtpMessage) loginOtpMessage.textContent = "Completing sign-in...";
+
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/auth/verify-login-otp`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({
+                            challengeId: pendingLoginState.challengeId,
+                            email: pendingLoginState.email,
+                            otp
+                        })
+                    });
+
+                    const data = await parseJsonSafely(res);
+                    if (!data || !res.ok || !data.success) {
+                        if (loginOtpMessage) loginOtpMessage.textContent = (data && (data.error || data.message)) || "Verification failed.";
+                        return;
+                    }
+
+                    loginTimers.stop();
+                    currentUser = data.user || (data.data && data.data.user);
+                    if (loginOtpMessage) loginOtpMessage.textContent = "Login successful! Redirecting...";
+                    updateNavbar();
+
+                    const params = new URLSearchParams(window.location.search);
+                    const redirectPage = params.get("redirect");
+                    const destination =
+                        redirectPage === "analysepage.html"
+                            ? "analysepage.html"
+                            : "profile.html";
+
+                    setTimeout(function () {
+                        window.location.href = destination;
+                    }, 600);
+                } catch (_err) {
+                    if (loginOtpMessage) loginOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                } finally {
+                    verifyLoginBtn.disabled = false;
+                    verifyLoginBtn.textContent = "VERIFY & LOGIN";
+                }
+            });
+        }
+
+        if (resendLoginBtn) {
+            resendLoginBtn.addEventListener("click", async function () {
+                resendLoginBtn.disabled = true;
+                if (loginOtpMessage) loginOtpMessage.textContent = "Sending a new login verification code...";
+
+                try {
+                    const res = await fetch(`${API_BASE_URL}/api/auth/resend-login-otp`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "include",
+                        body: JSON.stringify({
+                            challengeId: pendingLoginState.challengeId,
+                            email: pendingLoginState.email
+                        })
+                    });
+
+                    const data = await parseJsonSafely(res);
+                    if (!data || !res.ok || !data.success) {
+                        if (loginOtpMessage) loginOtpMessage.textContent = (data && (data.error || data.message)) || "Could not resend login verification code.";
+                        resendLoginBtn.disabled = false;
+                        return;
+                    }
+
+                    const otpData = data.data || {};
+                    pendingLoginState.challengeId = otpData.challengeId || pendingLoginState.challengeId;
+                    loginOtpInputs.clear();
+                    loginOtpInputs.focusFirst();
+                    loginTimers.start(otpData.expiresInSeconds, otpData.resendCooldownSeconds);
+                    if (loginOtpMessage) loginOtpMessage.textContent = "A new 6-digit login verification code has been sent.";
+                } catch (_err) {
+                    if (loginOtpMessage) loginOtpMessage.textContent = "Unable to connect to the server. Please try again.";
+                    resendLoginBtn.disabled = false;
+                }
+            });
+        }
+
+        if (changeLoginBtn) {
+            changeLoginBtn.addEventListener("click", function () {
+                loginTimers.stop();
+                loginOtpInputs.clear();
+                if (loginOtpMessage) loginOtpMessage.textContent = "";
+                if (loginOtpSection) loginOtpSection.hidden = true;
+                loginForm.hidden = false;
+                const emailInput = getElement("loginEmail");
+                if (emailInput) emailInput.focus();
+            });
+        }
     }
 
     // =====================================
@@ -836,502 +1232,155 @@ document.addEventListener("DOMContentLoaded", async function () {
     // RENDER ANALYSIS RESULT
     // =====================================
 
-    function renderList(items, emptyMessage = "None specified.") {
-        const cleaned = Array.isArray(items)
-            ? items.map(i => (typeof i === "string" ? i.trim() : "")).filter(Boolean)
-            : [];
-        if (cleaned.length === 0) {
-            return `<p class="muted">${escapeHTML(emptyMessage)}</p>`;
+    function buildLegacyMixedReport(data) {
+        const handoff = data.developerHandoff || {};
+        const confirmed = Array.isArray(data.confirmed) ? data.confirmed.filter(Boolean) : [];
+        const unclear = Array.isArray(data.unclear) ? data.unclear.filter(Boolean) : [];
+        const missing = Array.isArray(data.missing) ? data.missing.filter(Boolean) : [];
+        const questions = Array.isArray(data.clientQuestions) ? data.clientQuestions.filter(Boolean) : [];
+        const functional = Array.isArray(data.functionalRequirements) ? data.functionalRequirements.filter(Boolean) : [];
+        const pages = Array.isArray(data.pagesAndModules) ? data.pagesAndModules.filter(Boolean) : [];
+        const deliverables = Array.isArray(data.deliverables) ? data.deliverables.filter(Boolean) : [];
+        const suggestions = Array.isArray(data.suggestionsNotConfirmed) ? data.suggestionsNotConfirmed.filter(Boolean) : [];
+
+        const sections = [
+            {
+                title: "1. Project Explanation",
+                blocks: [
+                    { type: "paragraph", text: data.projectOverview || "Project requirement specification generated from client input." },
+                    {
+                        type: "table",
+                        title: "Project Overview Details",
+                        columns: ["Field", "Details"],
+                        rows: [
+                            ["Project Title", data.projectTitle || "Untitled Project"],
+                            ["Objective", data.projectObjective || "Not specified"],
+                            ["Implementation Readiness", data.implementationReadiness || "Requires clarification"]
+                        ]
+                    }
+                ]
+            }
+        ];
+
+        if (confirmed.length) {
+            sections.push({
+                title: "2. Project Objectives and Scope",
+                blocks: [
+                    { type: "paragraph", text: handoff.projectScope || "Confirmed scope items extracted from client-provided information." },
+                    { type: "list", ordered: false, items: confirmed }
+                ]
+            });
         }
-        return `<ul style="margin: 8px 0 16px 20px; line-height: 1.6;">${cleaned.map(i => `<li>${escapeHTML(i)}</li>`).join("")}</ul>`;
-    }
-
-    function isValidMeta(value) {
-        if (value === null || value === undefined) return false;
-        const str = String(value).trim();
-        return Boolean(str) && !/^(unknown|null|undefined|n\/a|none)$/i.test(str);
-    }
-
-    function formatSourceAttribution(evidence) {
-        if (!evidence || typeof evidence !== "object") return "";
-        const type = String(evidence.sourceType || "").trim().toLowerCase();
-        const file = isValidMeta(evidence.filename || evidence.sourceFile)
-            ? String(evidence.filename || evidence.sourceFile).trim()
-            : "";
-        const page = isValidMeta(evidence.pageNumber)
-            ? String(evidence.pageNumber).trim()
-            : "";
-
-        if (type === "conversation") {
-            return "Client-provided brief";
+        if (functional.length) {
+            sections.push({
+                title: "3. Functional Requirements",
+                blocks: [{ type: "list", ordered: true, items: functional }]
+            });
         }
-        if (type === "document") {
-            if (file && page) return `${file}, Page ${page}`;
-            if (file) return file;
-            return page ? `Uploaded document, Page ${page}` : "Uploaded document";
+        if (pages.length) {
+            sections.push({
+                title: "4. Pages and Modules",
+                blocks: [{ type: "list", ordered: true, items: pages }]
+            });
         }
-        if (type === "image") {
-            return file || "Uploaded image";
+        if (missing.length) {
+            sections.push({
+                title: "14. Missing Information",
+                blocks: [{
+                    type: "table",
+                    columns: ["Missing Item", "Status"],
+                    rows: missing.map(m => [m, "Requires client confirmation"])
+                }]
+            });
         }
-        return "";
-    }
-
-    function findMatchingEvidence(requirementText, sourceEvidence, classification) {
-        if (!Array.isArray(sourceEvidence) || sourceEvidence.length === 0) return null;
-        const target = String(requirementText || "").trim().toLowerCase();
-        if (!target) return null;
-
-        const scoped = classification
-            ? sourceEvidence.filter(e => String(e.classification || "").toUpperCase() === classification)
-            : sourceEvidence;
-
-        const exact = scoped.find(e => String(e.requirement || "").trim().toLowerCase() === target);
-        if (exact) return exact;
-
-        return scoped.find(e => {
-            const req = String(e.requirement || "").trim().toLowerCase();
-            return req && (req.includes(target) || target.includes(req));
-        }) || null;
-    }
-
-    function renderEvidenceList(items, sourceEvidence = [], classification = "", emptyMessage = "None.") {
-        const rawList = Array.isArray(items) ? items : [];
-        const normalizedItems = rawList
-            .map(item => {
-                if (typeof item === "string") {
-                    const text = item.trim();
-                    if (!text) return null;
-                    const ev = findMatchingEvidence(text, sourceEvidence, classification);
-                    return {
-                        requirement: text,
-                        quote: ev ? (ev.sourcePhrase || "") : "",
-                        sourceLabel: formatSourceAttribution(ev),
-                        confidenceNote: ev ? (ev.confidenceNote || "") : ""
-                    };
-                }
-                if (item && typeof item === "object") {
-                    const text = String(item.requirement || item.text || "").trim();
-                    if (!text) return null;
-                    return {
-                        requirement: text,
-                        quote: String(item.sourcePhrase || item.quote || "").trim(),
-                        sourceLabel: formatSourceAttribution(item),
-                        confidenceNote: String(item.confidenceNote || "").trim()
-                    };
-                }
-                return null;
-            })
-            .filter(Boolean);
-
-        if (normalizedItems.length === 0) {
-            return `<p class="muted">${escapeHTML(emptyMessage)}</p>`;
+        if (unclear.length) {
+            sections.push({
+                title: "15. Unclear and Contradictory Requirements",
+                blocks: [{ type: "list", ordered: false, items: unclear }]
+            });
+        }
+        if (questions.length) {
+            sections.push({
+                title: "16. Client Clarification Questions",
+                blocks: [{
+                    type: "table",
+                    columns: ["Question", "Purpose"],
+                    rows: questions.map(q => [q, "Clarify open requirement"])
+                }]
+            });
+        }
+        if (deliverables.length) {
+            sections.push({
+                title: "18. Deliverables",
+                blocks: [{ type: "list", ordered: false, items: deliverables }]
+            });
+        }
+        if (suggestions.length) {
+            sections.push({
+                title: "19. AI-Generated Technical Recommendations",
+                blocks: [{ type: "list", ordered: false, items: suggestions }]
+            });
         }
 
-        return `<ul style="margin: 8px 0 16px 20px; line-height: 1.6;">${normalizedItems.map(item => `
-            <li style="margin-bottom: 8px;">
-                <strong>${escapeHTML(item.requirement)}</strong>
-                ${item.quote ? `<br><em>"${escapeHTML(item.quote)}"</em>` : ""}
-                ${item.sourceLabel ? `<br><small class="muted">Source: ${escapeHTML(item.sourceLabel)}</small>` : ""}
-                ${item.confidenceNote ? `<br><small style="color: #f59e0b;">Note: ${escapeHTML(item.confidenceNote)}</small>` : ""}
-            </li>
-        `).join("")}</ul>`;
-    }
-
-    function renderSectionDetails(id, number, title, contentHtml, openByDefault = false) {
-        return `
-            <details id="${escapeHTML(id)}" ${openByDefault ? "open" : ""} style="margin-bottom: 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 14px 16px; background: rgba(255,255,255,0.03);">
-                <summary style="cursor: pointer; font-weight: 700; font-size: 1.05rem; list-style: none; display: flex; justify-content: space-between; align-items: center;">
-                    <span>SECTION ${escapeHTML(number)} – ${escapeHTML(title)}</span>
-                    <span class="muted" style="font-size: 0.8rem; font-weight: 500;">Toggle</span>
-                </summary>
-                <div style="margin-top: 12px; line-height: 1.65;">
-                    ${contentHtml}
-                </div>
-            </details>
-        `;
+        return {
+            projectTitle: data.projectTitle || "Project Requirements & Technical Specification",
+            generatedAt: new Date().toISOString(),
+            opening: [],
+            sections
+        };
     }
 
     function renderAnalysisResult(data, container) {
         if (!container) return;
 
-        const handoff = data.developerHandoff || {};
-        const bp = data.blueprint || {};
-        const hasBlueprint = Boolean(bp && bp.projectOverview && (bp.projectOverview.detailedExplanation || (bp.featuresAndModules && Array.isArray(bp.featuresAndModules.modules) && bp.featuresAndModules.modules.length > 0)));
+        const isHistory = container.id === "historyDetailSection";
+        const canonicalReport = normalizeBriefReport(
+            data.report && Array.isArray(data.report.sections) && data.report.sections.length > 0
+                ? data.report
+                : buildLegacyMixedReport(data)
+        );
 
-        const plainBriefText = [
-            `PROJECT: ${data.projectTitle || "Untitled Project"}`,
-            `READINESS: ${data.implementationReadiness || "N/A"}`,
-            `\nOVERVIEW:\n${(bp.projectOverview && bp.projectOverview.detailedExplanation) || data.projectOverview || ""}`,
-            `\nOBJECTIVE:\n${data.projectObjective || ""}`,
-            `\nFUNCTIONAL REQUIREMENTS:\n${(data.functionalRequirements || []).map(r => `- ${r}`).join("\n")}`,
-            `\nPAGES & MODULES:\n${(data.pagesAndModules || []).map(p => `- ${p}`).join("\n")}`,
-            `\nCLIENT CLARIFICATION QUESTIONS:\n${(data.clientQuestions || []).map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
-            `\nDEVELOPER HANDOFF - SCOPE:\n${handoff.projectScope || ""}`
-        ].join("\n");
-
-        if (!hasBlueprint) {
-            container.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
-                    <div>
-                        <p class="eyebrow">STRUCTURED PROJECT BRIEF</p>
-                        <h2 style="margin: 4px 0;">${escapeHTML(data.projectTitle || "Untitled Project")}</h2>
-                        <small class="muted">Readiness: <strong>${escapeHTML(data.implementationReadiness || "Requires clarification")}</strong>${data.providerUsed ? ` • Provider: ${escapeHTML(data.providerUsed)}` : ""}</small>
-                    </div>
-                    <button type="button" id="copyBriefBtn" class="secondary-btn">Copy Brief</button>
-                </div>
-
-                <div id="editableBrief" contenteditable="true" style="outline: none; line-height: 1.6;">
-                    <h3>Project Overview</h3>
-                    <p>${escapeHTML(data.projectOverview || "Not provided.")}</p>
-
-                    <h3 style="margin-top: 16px;">Business Objective</h3>
-                    <p>${escapeHTML(data.projectObjective || "Not provided.")}</p>
-
-                    <h3 style="margin-top: 16px;">Confirmed Requirements (With Evidence)</h3>
-                    ${renderEvidenceList(data.confirmed, data.sourceEvidence, "CONFIRMED", "No explicit client requirements identified.")}
-
-                    <h3 style="margin-top: 16px;">Unclear / Contradictory Requirements</h3>
-                    ${renderEvidenceList(data.unclear, data.sourceEvidence, "UNCLEAR", "No clear contradictions identified.")}
-
-                    <h3 style="margin-top: 16px;">Missing Information</h3>
-                    ${renderList(data.missing, "No missing information identified.")}
-
-                    <h3 style="margin-top: 16px;">Client Clarification Questions</h3>
-                    ${renderList(data.clientQuestions, "No additional clarification required.")}
-
-                    <h3 style="margin-top: 16px;">Developer Handoff</h3>
-                    <p><strong>Scope:</strong> ${escapeHTML(handoff.projectScope || "Not specified.")}</p>
-                    <p><strong>User Workflow:</strong> ${escapeHTML(handoff.userWorkflow || "Not specified.")}</p>
-                    <p><strong>Functional Requirements:</strong></p>
-                    ${renderList(data.functionalRequirements)}
-                    <p><strong>Pages & Modules:</strong></p>
-                    ${renderList(data.pagesAndModules)}
-                    <p><strong>Deliverables:</strong></p>
-                    ${renderList(data.deliverables)}
-                    <p><strong>Constraints & Timeline:</strong> ${escapeHTML(data.timeline || "Not specified.")}</p>
-                    ${renderList(data.constraints)}
-
-                    <h3 style="margin-top: 16px;">AI Suggestions (Not Client-Confirmed)</h3>
-                    ${renderList(data.suggestionsNotConfirmed)}
-
-                    ${Array.isArray(data.limitations) && data.limitations.length > 0 ? `
-                        <h3 style="margin-top: 16px;">Processing Warnings & Limitations</h3>
-                        ${renderList(data.limitations)}
-                    ` : ""}
-                </div>
-            `;
+        if (isHistory) {
+            currentHistoryReport = canonicalReport;
         } else {
-            const ov = bp.projectOverview || {};
-            const wf = bp.projectWorkflow || {};
-            const roles = Array.isArray(bp.userRoles) ? bp.userRoles : [];
-            const fm = bp.featuresAndModules || {};
-            const fmModules = Array.isArray(fm.modules) ? fm.modules : [];
-            const fmCats = fm.featureCategories || {};
-            const tech = bp.technologyStack || {};
-            const recStack = tech.recommendedStack || {};
-            const dbDesign = bp.databaseDesign || {};
-            const uiux = bp.uiUxStructure || {};
-            const backend = bp.backendAndApis || {};
-            const journeys = Array.isArray(bp.userJourneys) ? bp.userJourneys : [];
-            const integrations = bp.integrations || {};
-            const sec = bp.security || {};
-            const roadmap = Array.isArray(bp.developmentRoadmap) ? bp.developmentRoadmap : [];
-            const testing = Array.isArray(bp.testing) ? bp.testing : [];
-            const risks = Array.isArray(bp.risks) ? bp.risks : [];
-            const cq = bp.clientQuestionsGrouped || {};
-            const summary = bp.finalSummary || {};
-
-            const navItems = [
-                ["sec-1", "1. Overview"],
-                ["sec-2", "2. Workflow"],
-                ["sec-3", "3. Roles"],
-                ["sec-4", "4. Features"],
-                ["sec-5", "5. Tech Stack"],
-                ["sec-6", "6. Database"],
-                ["sec-7", "7. UI/UX"],
-                ["sec-8", "8. Backend/API"],
-                ["sec-9", "9. Journeys"],
-                ["sec-10", "10. Integrations"],
-                ["sec-11", "11. Security"],
-                ["sec-12", "12. Roadmap"],
-                ["sec-13", "13. Testing"],
-                ["sec-14", "14. Risks"],
-                ["sec-15", "15. Questions"],
-                ["sec-16", "16. Summary"]
-            ];
-
-            const sec1Html = `
-                <p><strong>Project Name:</strong> ${escapeHTML(ov.projectName || data.projectTitle || "Untitled")}</p>
-                <p><strong>Type / Category:</strong> ${escapeHTML(ov.projectType || "Software")} • ${escapeHTML(ov.projectCategory || "Custom")}</p>
-                <p><strong>Summary:</strong> ${escapeHTML(ov.oneLineDescription || data.projectOverview || "")}</p>
-                <p style="margin-top: 8px;">${escapeHTML(ov.detailedExplanation || data.projectOverview || "")}</p>
-                <p style="margin-top: 8px;"><strong>Problem Statement:</strong> ${escapeHTML(ov.problemStatement || "Not specified.")}</p>
-                <p><strong>Proposed Solution:</strong> ${escapeHTML(ov.proposedSolution || data.projectObjective || "Not specified.")}</p>
-                <p><strong>Business Value:</strong> ${escapeHTML(ov.businessValue || "Not specified.")}</p>
-                <p style="margin-top: 8px;"><strong>Objectives:</strong></p>
-                ${renderList(ov.objectives)}
-                <p><strong>Target Audience:</strong></p>
-                ${renderList(ov.targetAudience && ov.targetAudience.length ? ov.targetAudience : data.targetUsers)}
-            `;
-
-            const sec2Html = `
-                <p>${escapeHTML(wf.summary || handoff.userWorkflow || "End-to-end application workflow.")}</p>
-                ${Array.isArray(wf.steps) && wf.steps.length ? `
-                    <ol style="margin: 10px 0 14px 20px;">
-                        ${wf.steps.map(s => `<li><strong>${escapeHTML(s.actor)}:</strong> ${escapeHTML(s.action)} → <em>${escapeHTML(s.systemResponse)}</em></li>`).join("")}
-                    </ol>
-                ` : ""}
-                ${Array.isArray(wf.roleWorkflows) && wf.roleWorkflows.length ? wf.roleWorkflows.map(rw => `
-                    <p><strong>${escapeHTML(rw.role)} Workflow:</strong></p>
-                    ${renderList(rw.steps)}
-                `).join("") : ""}
-            `;
-
-            const sec3Html = roles.length ? roles.map(r => `
-                <div style="margin-bottom: 12px; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
-                    <strong>${escapeHTML(r.role)}</strong> — <small class="muted">Dashboard: ${escapeHTML(r.dashboardAccess || "Standard")}</small>
-                    <p style="margin-top: 6px;"><strong>Data Permissions:</strong> ${escapeHTML(r.dataPermissions || "Role-scoped")}</p>
-                    <p><strong>Responsibilities:</strong></p>${renderList(r.responsibilities)}
-                    <p><strong>Allowed Actions:</strong></p>${renderList(r.availableActions)}
-                    <p><strong>Restricted Actions:</strong></p>${renderList(r.restrictedActions)}
-                </div>
-            `).join("") : `<p class="muted">No specific roles identified.</p>`;
-
-            const sec4Html = `
-                ${fmModules.length ? `
-                    <div style="overflow-x: auto; margin-bottom: 12px;">
-                        <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
-                            <thead>
-                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.2); text-align: left;">
-                                    <th style="padding: 8px;">Module</th>
-                                    <th style="padding: 8px;">Feature</th>
-                                    <th style="padding: 8px;">User</th>
-                                    <th style="padding: 8px;">Priority</th>
-                                    <th style="padding: 8px;">Classification</th>
-                                    <th style="padding: 8px;">Phase</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${fmModules.map(m => `
-                                    <tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                                        <td style="padding: 8px;">${escapeHTML(m.module)}</td>
-                                        <td style="padding: 8px;"><strong>${escapeHTML(m.feature)}</strong><br><small class="muted">${escapeHTML(m.explanation)}</small></td>
-                                        <td style="padding: 8px;">${escapeHTML(m.user)}</td>
-                                        <td style="padding: 8px;">${escapeHTML(m.priority)}</td>
-                                        <td style="padding: 8px;">${escapeHTML(m.classification)}</td>
-                                        <td style="padding: 8px;">${escapeHTML(m.developmentPhase)}</td>
-                                    </tr>
-                                `).join("")}
-                            </tbody>
-                        </table>
-                    </div>
-                ` : ""}
-                <p><strong>Core Features:</strong></p>${renderList(fmCats.core)}
-                <p><strong>Supporting Features:</strong></p>${renderList(fmCats.supporting)}
-                <p><strong>AI Recommended Features:</strong></p>${renderList(fmCats.recommended)}
-                <p><strong>Advanced / Future Enhancements:</strong></p>${renderList([...(fmCats.advanced || []), ...(fmCats.futureEnhancements || [])])}
-            `;
-
-            const sec5Html = `
-                <p>${escapeHTML(tech.rationale || "")}</p>
-                <ul style="margin: 10px 0 14px 20px;">
-                    <li><strong>Frontend:</strong> ${escapeHTML(recStack.frontend || "N/A")}</li>
-                    <li><strong>Backend:</strong> ${escapeHTML(recStack.backend || "N/A")}</li>
-                    <li><strong>Database:</strong> ${escapeHTML(recStack.database || "N/A")}</li>
-                    <li><strong>Authentication:</strong> ${escapeHTML(recStack.authentication || "N/A")}</li>
-                    <li><strong>Storage:</strong> ${escapeHTML(recStack.storage || "N/A")}</li>
-                    <li><strong>Additional Tools:</strong> ${escapeHTML(recStack.additionalTools || "N/A")}</li>
-                    <li><strong>Deployment:</strong> ${escapeHTML(recStack.deployment || "N/A")}</li>
-                </ul>
-                ${Array.isArray(tech.stackDetails) && tech.stackDetails.length ? tech.stackDetails.map(sd => `
-                    <div style="margin-bottom: 10px; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
-                        <strong>${escapeHTML(sd.layer)}: ${escapeHTML(sd.technology)}</strong>
-                        <p>${escapeHTML(sd.whatItIs)} — ${escapeHTML(sd.whyRecommended)}</p>
-                        <small class="muted">Usage: ${escapeHTML(sd.howUsed)} | Trade-offs: ${escapeHTML(sd.tradeoffs)}</small>
-                    </div>
-                `).join("") : ""}
-                <p><strong>Alternatives:</strong></p>${renderList(tech.alternatives)}
-            `;
-
-            const sec6Html = `
-                <p>${escapeHTML(dbDesign.approach || "")}</p>
-                ${Array.isArray(dbDesign.tables) && dbDesign.tables.length ? dbDesign.tables.map(t => `
-                    <div style="margin: 10px 0; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
-                        <strong>${escapeHTML(t.tableName)}</strong> — <small class="muted">${escapeHTML(t.purpose)}</small>
-                        <p style="margin-top: 4px;"><small>PK: ${escapeHTML(t.primaryKey)} | Relationships: ${escapeHTML(t.relationships)}</small></p>
-                        ${renderList(t.columns)}
-                    </div>
-                `).join("") : ""}
-                <p><strong>Relationships:</strong></p>${renderList(dbDesign.relationshipSummary)}
-                <p><strong>Security & Integrity:</strong></p>${renderList(dbDesign.securityAndIntegrity)}
-            `;
-
-            const sec7Html = `
-                <p><strong>Design Principles:</strong></p>${renderList(uiux.designPrinciples)}
-                ${Array.isArray(uiux.pages) && uiux.pages.length ? uiux.pages.map(p => `
-                    <div style="margin: 10px 0; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
-                        <strong>${escapeHTML(p.pageName)}</strong> <small class="muted">(Access: ${escapeHTML(p.accessibleBy)})</small>
-                        <p>${escapeHTML(p.purpose)}</p>
-                        <small class="muted">Flow: ${escapeHTML(p.navigationFlow)}</small>
-                        ${renderList(p.components)}
-                    </div>
-                `).join("") : ""}
-            `;
-
-            const sec8Html = `
-                <p>${escapeHTML(backend.architectureOverview || "")}</p>
-                <p><strong>Auth & Authorization:</strong> ${escapeHTML(backend.authAndAuthorization || "")}</p>
-                <p><strong>File Handling:</strong> ${escapeHTML(backend.fileHandling || "")}</p>
-                ${Array.isArray(backend.endpoints) && backend.endpoints.length ? `
-                    <div style="overflow-x: auto; margin-top: 10px;">
-                        <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
-                            <thead>
-                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.2); text-align: left;">
-                                    <th style="padding: 8px;">Method</th>
-                                    <th style="padding: 8px;">Endpoint</th>
-                                    <th style="padding: 8px;">Purpose</th>
-                                    <th style="padding: 8px;">Auth</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${backend.endpoints.map(ep => `
-                                    <tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                                        <td style="padding: 8px;"><code>${escapeHTML(ep.method)}</code></td>
-                                        <td style="padding: 8px;"><code>${escapeHTML(ep.endpoint)}</code></td>
-                                        <td style="padding: 8px;">${escapeHTML(ep.purpose)}</td>
-                                        <td style="padding: 8px;">${escapeHTML(String(ep.authRequired))}</td>
-                                    </tr>
-                                `).join("")}
-                            </tbody>
-                        </table>
-                    </div>
-                ` : ""}
-            `;
-
-            const sec9Html = journeys.length ? journeys.map(j => `
-                <p><strong>${escapeHTML(j.title)}</strong> (${escapeHTML(j.role)})</p>
-                ${renderList(j.steps)}
-            `).join("") : `<p class="muted">No specific user journeys provided.</p>`;
-
-            const sec10Html = `
-                <p><strong>Essential Integrations:</strong></p>
-                ${renderList((integrations.essential || []).map(i => `${i.service}: ${i.purpose} (${i.functionality})`))}
-                <p><strong>Optional Integrations:</strong></p>
-                ${renderList((integrations.optional || []).map(i => `${i.service}: ${i.purpose} (${i.functionality})`))}
-            `;
-
-            const sec11Html = `
-                <ul style="margin: 8px 0 16px 20px;">
-                    <li><strong>Authentication:</strong> ${escapeHTML(sec.authentication || "Standard secure auth")}</li>
-                    <li><strong>Authorization:</strong> ${escapeHTML(sec.authorization || "Role-based access control")}</li>
-                    <li><strong>Data Protection:</strong> ${escapeHTML(sec.dataProtection || "TLS + encrypted storage")}</li>
-                    <li><strong>File Upload Security:</strong> ${escapeHTML(sec.fileUploadSecurity || "MIME & size validation")}</li>
-                    <li><strong>API Security:</strong> ${escapeHTML(sec.apiSecurity || "Input validation & CORS")}</li>
-                    <li><strong>Rate Limiting & Errors:</strong> ${escapeHTML(sec.rateLimitingAndErrors || "Rate limiting + centralized error handler")}</li>
-                    <li><strong>Performance & Scalability:</strong> ${escapeHTML(sec.performanceAndScalability || "Indexed queries & caching")}</li>
-                    <li><strong>Privacy & Backup:</strong> ${escapeHTML(sec.privacyAndBackup || "Automated backups")}</li>
-                </ul>
-            `;
-
-            const sec12Html = roadmap.length ? roadmap.map(rm => `
-                <div style="margin: 10px 0; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
-                    <strong>${escapeHTML(rm.phase)} – ${escapeHTML(rm.title)}</strong> <small class="muted">(${escapeHTML(rm.priority)} • ${escapeHTML(rm.estimatedDuration)})</small>
-                    <p style="margin-top: 6px;"><strong>Tasks:</strong></p>${renderList(rm.tasks)}
-                    <p><strong>Deliverables:</strong></p>${renderList(rm.deliverables)}
-                </div>
-            `).join("") : `<p class="muted">No roadmap phases generated.</p>`;
-
-            const sec13Html = testing.length ? testing.map(t => `
-                <p><strong>${escapeHTML(t.category)}</strong></p>
-                ${renderList(t.scenarios)}
-            `).join("") : `<p class="muted">Standard functional, security, and responsive testing recommended.</p>`;
-
-            const sec14Html = risks.length ? renderList(risks.map(r => `[${r.impact}] ${r.risk} (${r.category}) — Mitigation: ${r.mitigation}`)) : `<p class="muted">No major risks flagged.</p>`;
-
-            const hasGroupedQuestions = [
-                ...(cq.business || []),
-                ...(cq.functional || []),
-                ...(cq.technical || []),
-                ...(cq.design || []),
-                ...(cq.budgetAndDeployment || [])
-            ].some(q => typeof q === "string" && q.trim());
-
-            const sec15Html = hasGroupedQuestions ? `
-                ${(cq.business || []).length ? `<p><strong>Business Questions:</strong></p>${renderList(cq.business)}` : ""}
-                ${(cq.functional || []).length ? `<p><strong>Functional Questions:</strong></p>${renderList(cq.functional)}` : ""}
-                ${(cq.technical || []).length ? `<p><strong>Technical Questions:</strong></p>${renderList(cq.technical)}` : ""}
-                ${(cq.design || []).length ? `<p><strong>Design Questions:</strong></p>${renderList(cq.design)}` : ""}
-                ${(cq.budgetAndDeployment || []).length ? `<p><strong>Budget & Deployment Questions:</strong></p>${renderList(cq.budgetAndDeployment)}` : ""}
-                ${Array.isArray(data.clientQuestions) && data.clientQuestions.length ? `<p><strong>Prioritized Client Questions:</strong></p>${renderList(data.clientQuestions)}` : ""}
-            ` : renderList(data.clientQuestions, "No additional clarification required.");
-
-            const sec16Html = `
-                <p><strong>What Needs To Be Developed:</strong> ${escapeHTML(summary.whatNeedsToBeDeveloped || "")}</p>
-                <p><strong>Recommended Stack:</strong> ${escapeHTML(summary.recommendedStackSummary || "")}</p>
-                <p><strong>Database Approach:</strong> ${escapeHTML(summary.databaseApproach || "")}</p>
-                <p><strong>MVP Recommendation:</strong> ${escapeHTML(summary.mvpRecommendation || "")}</p>
-                <p style="margin-top: 8px;"><strong>Essential Modules:</strong></p>${renderList(summary.essentialModules)}
-                <p><strong>Key Decisions Before Development:</strong></p>${renderList(summary.keyDecisions)}
-            `;
-
-            const evidenceHtml = `
-                <p><strong>Confirmed Requirements (With Source Evidence):</strong></p>
-                ${renderEvidenceList(data.confirmed, data.sourceEvidence, "CONFIRMED", "No explicit client requirements identified.")}
-                <p><strong>Unclear / Contradictory Requirements:</strong></p>
-                ${renderEvidenceList(data.unclear, data.sourceEvidence, "UNCLEAR", "No clear contradictions identified.")}
-                <p><strong>Missing Information:</strong></p>
-                ${renderList(data.missing, "No missing information identified.")}
-                ${Array.isArray(data.limitations) && data.limitations.length ? `<p><strong>Processing Warnings & Limitations:</strong></p>${renderList(data.limitations)}` : ""}
-            `;
-
-            container.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
-                    <div>
-                        <p class="eyebrow">BRIEFREADY DEVELOPMENT BLUEPRINT</p>
-                        <h2 style="margin: 4px 0;">${escapeHTML(data.projectTitle || ov.projectName || "Untitled Project")}</h2>
-                        <small class="muted">Readiness: <strong>${escapeHTML(data.implementationReadiness || "Requires clarification")}</strong>${data.providerUsed ? ` • Provider: ${escapeHTML(data.providerUsed)}` : ""}</small>
-                    </div>
-                    <button type="button" id="copyBriefBtn" class="secondary-btn">Copy Brief</button>
-                </div>
-
-                <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px;">
-                    ${navItems.map(([id, label]) => `<a href="#${id}" class="secondary-btn" style="padding: 4px 10px; font-size: 0.78rem; text-decoration: none;">${escapeHTML(label)}</a>`).join("")}
-                </div>
-
-                <div id="editableBrief" style="outline: none;">
-                    ${renderSectionDetails("sec-1", "1", "PROJECT OVERVIEW", sec1Html, true)}
-                    ${renderSectionDetails("sec-ev", "EVIDENCE", "SOURCE EVIDENCE & CLARITY", evidenceHtml, false)}
-                    ${renderSectionDetails("sec-2", "2", "HOW THE PROJECT WORKS", sec2Html, false)}
-                    ${renderSectionDetails("sec-3", "3", "USER ROLES AND PERMISSIONS", sec3Html, false)}
-                    ${renderSectionDetails("sec-4", "4", "COMPLETE FEATURE BREAKDOWN", sec4Html, false)}
-                    ${renderSectionDetails("sec-5", "5", "RECOMMENDED TECHNOLOGY STACK", sec5Html, false)}
-                    ${renderSectionDetails("sec-6", "6", "DATABASE DESIGN", sec6Html, false)}
-                    ${renderSectionDetails("sec-7", "7", "FRONTEND PAGES AND UI/UX REQUIREMENTS", sec7Html, false)}
-                    ${renderSectionDetails("sec-8", "8", "BACKEND ARCHITECTURE AND API REQUIREMENTS", sec8Html, false)}
-                    ${renderSectionDetails("sec-9", "9", "COMPLETE USER JOURNEYS", sec9Html, false)}
-                    ${renderSectionDetails("sec-10", "10", "INTEGRATIONS AND EXTERNAL SERVICES", sec10Html, false)}
-                    ${renderSectionDetails("sec-11", "11", "SECURITY AND NON-FUNCTIONAL REQUIREMENTS", sec11Html, false)}
-                    ${renderSectionDetails("sec-12", "12", "DEVELOPMENT ROADMAP", sec12Html, false)}
-                    ${renderSectionDetails("sec-13", "13", "TESTING REQUIREMENTS", sec13Html, false)}
-                    ${renderSectionDetails("sec-14", "14", "POTENTIAL RISKS AND CHALLENGES", sec14Html, false)}
-                    ${renderSectionDetails("sec-15", "15", "MISSING INFORMATION AND CLIENT QUESTIONS", sec15Html, false)}
-                    ${renderSectionDetails("sec-16", "16", "FINAL PROJECT SUMMARY", sec16Html, false)}
-                </div>
-            `;
+            currentReport = canonicalReport;
         }
 
+        container.innerHTML = `
+            <div class="brief-report__toolbar">
+                <div>
+                    <p class="eyebrow">BRIEFREADY TECHNICAL SPECIFICATION</p>
+                    <small class="muted">
+                        Readiness: <strong>${escapeHTML(data.implementationReadiness || "Requires clarification")}</strong>
+                        ${data.providerUsed ? ` • Provider: ${escapeHTML(data.providerUsed)}` : ""}
+                    </small>
+                </div>
+                <div class="brief-report__actions">
+                    <button type="button" class="main-btn brief-export-pdf-btn">Export Project Report PDF</button>
+                    <button type="button" class="secondary-btn brief-copy-btn">Copy Brief</button>
+                </div>
+            </div>
+            <div class="brief-report-host"></div>
+        `;
+
+        const host = container.querySelector(".brief-report-host");
+        renderMixedBriefReport(host, canonicalReport);
         container.hidden = false;
 
-        const copyBtn = getElement("copyBriefBtn");
+        const exportBtn = container.querySelector(".brief-export-pdf-btn");
+        if (exportBtn) {
+            attachBriefPDFExport(exportBtn, () => (isHistory ? currentHistoryReport : currentReport));
+        }
+
+        const copyBtn = container.querySelector(".brief-copy-btn");
         if (copyBtn) {
             copyBtn.addEventListener("click", async function () {
-                const editable = getElement("editableBrief");
-                const textToCopy = editable ? editable.innerText : plainBriefText;
+                const textToCopy = host ? host.innerText : canonicalReport.projectTitle;
                 try {
                     await navigator.clipboard.writeText(textToCopy);
                     copyBtn.textContent = "Copied!";
                     setTimeout(() => { copyBtn.textContent = "Copy Brief"; }, 2000);
-                } catch (err) {
+                } catch (_err) {
                     copyBtn.textContent = "Copy failed";
                 }
             });

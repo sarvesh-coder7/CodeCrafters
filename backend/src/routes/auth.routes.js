@@ -16,8 +16,25 @@ const authLimiter = rateLimit({
     }
 });
 
+const otpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 40,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        error: "Too many verification attempts. Please wait and try again."
+    }
+});
+
 router.post("/register", authLimiter, authController.register);
+router.post("/verify-registration-otp", otpLimiter, authController.verifyRegistrationOtp);
+router.post("/resend-registration-otp", otpLimiter, authController.resendRegistrationOtp);
+
 router.post("/login", authLimiter, authController.login);
+router.post("/verify-login-otp", otpLimiter, authController.verifyLoginOtp);
+router.post("/resend-login-otp", otpLimiter, authController.resendLoginOtp);
+
 router.get("/me", authenticate, authController.me);
 router.post("/logout", authController.logout);
 

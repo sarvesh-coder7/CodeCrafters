@@ -191,6 +191,31 @@ const blueprintSchema = z.object({
     }).default({})
 }).default({});
 
+const reportBlockSchema = z.object({
+    type: z.enum(["paragraph", "table", "list", "callout"]),
+    text: z.string().optional(),
+    content: z.string().optional(),
+    label: z.string().optional(),
+    intro: z.string().optional(),
+    ordered: z.boolean().optional(),
+    items: z.array(z.string()).optional(),
+    title: z.string().optional(),
+    note: z.string().optional(),
+    columns: z.array(z.string()).optional(),
+    rows: z.array(z.union([z.array(z.unknown()), z.record(z.unknown())])).optional()
+});
+
+const canonicalReportSchema = z.object({
+    projectTitle: z.string().default(""),
+    clientName: z.string().optional().default(""),
+    generatedAt: z.string().optional().default(""),
+    opening: z.array(reportBlockSchema).default([]),
+    sections: z.array(z.object({
+        title: z.string().min(1),
+        blocks: z.array(reportBlockSchema).default([])
+    })).default([])
+}).optional();
+
 const analysisOutputSchema = z.object({
     projectTitle: z.string().min(1).default("Untitled Project Brief"),
     projectOverview: z.string().default(""),
@@ -230,7 +255,8 @@ const analysisOutputSchema = z.object({
     suggestionsNotConfirmed: z.array(z.string()).default([]),
     implementationReadiness: z.string().default("Requires important client clarification."),
     limitations: z.array(z.string()).default([]),
-    blueprint: blueprintSchema
+    blueprint: blueprintSchema,
+    report: canonicalReportSchema
 });
 
 function extractJsonFromText(rawText) {

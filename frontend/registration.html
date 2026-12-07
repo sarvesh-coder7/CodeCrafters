@@ -70,6 +70,31 @@
             <p id="registrationMessage" class="form-message" aria-live="polite"></p>
         </form>
 
+        <div id="registrationOtpSection" class="otp-section" hidden>
+            <h2 class="otp-heading">Verify Your Email</h2>
+            <p class="otp-subtitle">We've sent a 6-digit verification code to <strong id="regOtpEmailDisplay"></strong>.</p>
+
+            <div class="otp-inputs" id="regOtpInputs" role="group" aria-label="6-digit verification code">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 1">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 2">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 3">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 4">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 5">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 6">
+            </div>
+
+            <p id="regOtpTimer" class="otp-timer">Code expires in 05:00</p>
+
+            <button type="button" id="verifyRegOtpBtn" class="main-btn full-btn">VERIFY EMAIL</button>
+
+            <div class="otp-actions">
+                <button type="button" id="resendRegOtpBtn" class="secondary-btn">Resend OTP</button>
+                <button type="button" id="changeRegEmailBtn" class="secondary-btn">Change Email</button>
+            </div>
+
+            <p id="regOtpMessage" class="form-message" aria-live="polite"></p>
+        </div>
+
         <p class="form-switch">
             Already have an account?
             <a href="login.html">Login here</a>
@@ -81,6 +106,6 @@
     <p>© 2026 BRIEFREADY | TEAM MONARCH'S</p>
 </footer>
 
-<script src="js/script.js"></script>
+<script type="module" src="js/script.js"></script>
 </body>
 </html>

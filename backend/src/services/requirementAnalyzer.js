@@ -22,7 +22,8 @@ STRICT RULES:
 8. Maintain full consistency across all 16 blueprint sections: every recommended feature must have corresponding user roles, database tables, UI pages, API endpoints, security controls, and roadmap tasks.
 9. Never use placeholder values like "unknown", "null", or "undefined" in sourceEvidence. Use "conversation" for typed client text, "document" with exact filename/pageNumber for uploaded documents, or "image" with exact filename for images.
 10. Always generate clear, non-duplicate "clientQuestions" and "blueprint.clientQuestionsGrouped" directly from every item in "missing" and "unclear". Never ask clients to send raw passwords or secret API keys; instead ask about provider preferences and recommend secure credential configuration.
-11. Return ONLY valid JSON matching the exact schema below.
+11. Write rich, detailed narrative paragraphs for project explanations, workflows, system architecture, security strategy, and developer handoff considerations (do NOT compress narrative explanations into table cells). Do NOT include an Executive Summary or Project Summary; start directly with the actual project explanation.
+12. Return ONLY valid JSON matching the exact schema below.
 
 REQUIRED JSON SCHEMA:
 {

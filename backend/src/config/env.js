@@ -29,6 +29,13 @@ const supabaseUrl = process.env.SUPABASE_URL || "";
 const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "";
 const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
+const smtpHost = process.env.SMTP_HOST || "";
+const smtpPort = Number(process.env.SMTP_PORT) || 587;
+const smtpUser = process.env.SMTP_USER || "";
+const smtpPassword = (process.env.SMTP_PASSWORD || "").replace(/\s+/g, "");
+const senderEmail = process.env.SENDER_EMAIL || smtpUser || "";
+const senderName = (process.env.SENDER_NAME || "BriefReady").replace(/^["']|["']$/g, "");
+
 if (nodeEnv !== "test") {
     const missingSupabase = [];
     if (!supabaseUrl) missingSupabase.push("SUPABASE_URL");
@@ -36,6 +43,14 @@ if (nodeEnv !== "test") {
     if (!supabaseSecretKey) missingSupabase.push("SUPABASE_SECRET_KEY");
     if (missingSupabase.length > 0) {
         console.warn(`[env] Warning: Missing Supabase configuration (${missingSupabase.join(", ")}). Auth/profile endpoints require these variables.`);
+    }
+
+    const missingSmtp = [];
+    if (!smtpHost) missingSmtp.push("SMTP_HOST");
+    if (!smtpUser) missingSmtp.push("SMTP_USER");
+    if (!smtpPassword) missingSmtp.push("SMTP_PASSWORD");
+    if (missingSmtp.length > 0) {
+        console.warn(`[env] Warning: Missing SMTP configuration (${missingSmtp.join(", ")}). Email OTP verification requires these variables.`);
     }
 }
 
@@ -51,6 +66,15 @@ module.exports = {
         publishableKey: supabasePublishableKey,
         secretKey: supabaseSecretKey,
         jwksUrl: process.env.SUPABASE_JWKS_URL || ""
+    },
+    smtp: {
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        user: smtpUser,
+        password: smtpPassword,
+        senderEmail,
+        senderName
     },
     databaseUrl: process.env.DATABASE_URL || path.resolve(__dirname, "../../data/briefready.db"),
     upload: {

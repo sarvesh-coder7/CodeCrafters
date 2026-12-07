@@ -48,6 +48,25 @@ function initDatabase() {
         );
 
         CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
+
+        CREATE TABLE IF NOT EXISTS otp_challenges (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            otp_salt TEXT NOT NULL,
+            otp_hash TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 5,
+            expires_at INTEGER NOT NULL,
+            last_sent_at INTEGER NOT NULL,
+            sealed_session TEXT DEFAULT '',
+            invalidated INTEGER NOT NULL DEFAULT 0,
+            consumed_at INTEGER DEFAULT NULL,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_otp_email_purpose ON otp_challenges(email, purpose);
     `);
 
     // Migrate legacy analyses table if it still enforces a foreign key to local users(id)

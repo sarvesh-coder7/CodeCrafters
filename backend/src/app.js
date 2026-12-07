@@ -9,6 +9,7 @@ const env = require("./config/env");
 require("./config/database");
 const { checkSupabaseHealth } = require("./config/supabase");
 const { getAiHealth } = require("./ai/providerManager");
+const { verifySmtpConnection } = require("./services/emailService");
 
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
@@ -41,14 +42,18 @@ app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 app.use(cookieParser());
 
-// Health check with live Supabase connectivity diagnostic
+// Health check with live Supabase and SMTP diagnostics
 app.get("/api/health", async (_req, res) => {
-    const supabaseStatus = await checkSupabaseHealth();
+    const [supabaseStatus, smtpStatus] = await Promise.all([
+        checkSupabaseHealth(),
+        verifySmtpConnection()
+    ]);
     res.json({
         success: true,
         message: "BriefReady backend is running",
         status: supabaseStatus.connected ? "healthy" : "degraded",
         supabase: supabaseStatus,
+        smtp: smtpStatus,
         timestamp: new Date().toISOString()
     });
 });

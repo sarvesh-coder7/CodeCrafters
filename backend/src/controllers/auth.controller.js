@@ -3,6 +3,9 @@ const { supabase, supabaseAdmin } = require("../config/supabase");
 const env = require("../config/env");
 const { COOKIE_NAME } = require("../middleware/auth.middleware");
 const { sendSuccess, sendError } = require("../utils/response");
+const otpService = require("../services/otpService");
+const emailService = require("../services/emailService");
+const logger = require("../utils/logger");
 
 const registerSchema = z.object({
     name: z.string().trim().min(1, "Full name is required.").max(80),
@@ -18,20 +21,22 @@ const registerSchema = z.object({
         .min(7, "Please enter a valid phone number.")
         .max(30, "Phone number is too long.")
         .regex(/^[+\d\s().-]+$/, "Please enter a valid phone number.")
-        .optional()
-        .or(z.literal("")),
-    dob: z.string().trim().max(30).optional().default(""),
-    gender: z.string().trim().max(30).optional().default(""),
-    college: z.string().trim().max(120).optional().default(""),
-    department: z.string().trim().max(120).optional().default(""),
-    year: z.string().trim().max(60).optional().default(""),
-    address: z.string().trim().max(500).optional().default(""),
-    photo: z.string().max(750000, "Profile photo is too large.").optional().default("")
 });
 
 const loginSchema = z.object({
     email: z.string().trim().email("Please enter a valid email address.").toLowerCase(),
     password: z.string().min(1, "Password is required.")
+});
+
+const verifyOtpSchema = z.object({
+    challengeId: z.string().trim().uuid("Invalid verification session."),
+    email: z.string().trim().email("Please enter a valid email address.").toLowerCase(),
+    otp: z.string().trim().regex(/^\d{6}$/, "Please enter a valid 6-digit verification code.")
+});
+
+const resendOtpSchema = z.object({
+    challengeId: z.string().trim().uuid("Invalid verification session."),
+    email: z.string().trim().email("Please enter a valid email address.").toLowerCase()
 });
 
 function formatSupabaseUser(user) {
@@ -62,6 +67,30 @@ function setAuthCookie(res, accessToken) {
     });
 }
 
+async function findSupabaseUserByEmail(email) {
+    const normalized = String(email || "").trim().toLowerCase();
+    let page = 1;
+    const perPage = 200;
+
+    while (page <= 10) {
+        const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+        if (error || !data || !Array.isArray(data.users)) {
+            return null;
+        }
+        const match = data.users.find((u) => String(u.email || "").toLowerCase() === normalized);
+        if (match) return match;
+        if (data.users.length < perPage) break;
+        page += 1;
+    }
+
+    return null;
+}
+
+function isUserEmailVerified(user) {
+    if (!user) return false;
+    return Boolean(user.email_confirmed_at) && user.user_metadata?.otp_verified !== false;
+}
+
 async function register(req, res, next) {
     try {
         const body = {
@@ -71,79 +100,251 @@ async function register(req, res, next) {
 
         const parsed = registerSchema.safeParse(body);
         if (!parsed.success) {
-            return res.status(400).json({
-                success: false,
-                error: parsed.error.errors[0].message
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
             });
         }
 
         const data = parsed.data;
+        const existingUser = await findSupabaseUserByEmail(data.email);
 
-        const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
-            email: data.email,
-            password: data.password,
-            email_confirm: true,
-            user_metadata: {
-                full_name: data.name,
-                phone: data.phone || "",
-                dob: data.dob,
-                gender: data.gender,
-                college: data.college,
-                department: data.department,
-                year: data.year,
-                address: data.address,
-                photo: data.photo
-            }
-        });
+        if (existingUser && isUserEmailVerified(existingUser)) {
+            return sendError(res, {
+                status: 409,
+                message: "An account with this email already exists.",
+                code: "EMAIL_ALREADY_REGISTERED"
+            });
+        }
 
-        if (createError) {
-            const msg = createError.message || "Registration failed.";
-            if (msg.toLowerCase().includes("already") || createError.status === 422) {
-                return res.status(409).json({
-                    success: false,
-                    error: "An account with this email already exists."
+        let targetUser = existingUser;
+        let createdNewUser = false;
+
+        if (existingUser) {
+            const { data: updated, error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
+                password: data.password,
+                email_confirm: false,
+                user_metadata: {
+                    ...(existingUser.user_metadata || {}),
+                    full_name: data.name,
+                    phone: data.phone,
+                    otp_verified: false
+                }
+            });
+            if (updateErr || !updated?.user) {
+                return sendError(res, {
+                    status: 400,
+                    message: updateErr?.message || "Unable to prepare registration.",
+                    code: "REGISTRATION_FAILED"
                 });
             }
-            return res.status(400).json({
-                success: false,
-                error: msg
+            targetUser = updated.user;
+        } else {
+            const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
+                email: data.email,
+                password: data.password,
+                email_confirm: false,
+                user_metadata: {
+                    full_name: data.name,
+                    phone: data.phone,
+                    otp_verified: false
+                }
             });
-        }
 
-        // Sync profile to public.profiles table in Supabase
-        try {
-            const { error: profileError } = await supabaseAdmin.from("profiles").upsert({
-                id: created.user.id,
-                full_name: data.name,
-                phone: data.phone || ""
-            });
-            if (profileError) {
-                console.warn("[supabase] Profile sync warning:", profileError.message);
+            if (createError || !created?.user) {
+                const msg = createError?.message || "Registration failed.";
+                if (msg.toLowerCase().includes("already") || createError?.status === 422) {
+                    return sendError(res, {
+                        status: 409,
+                        message: "An account with this email already exists.",
+                        code: "EMAIL_ALREADY_REGISTERED"
+                    });
+                }
+                return sendError(res, {
+                    status: 400,
+                    message: msg,
+                    code: "REGISTRATION_FAILED"
+                });
             }
-        } catch (profileErr) {
-            console.warn("[supabase] Profile sync failed:", profileErr.message);
+
+            targetUser = created.user;
+            createdNewUser = true;
         }
 
-        // Sign in using anon client to obtain a valid Supabase session token
-        const { data: sessionData, error: signInError } = await supabase.auth.signInWithPassword({
+        const challenge = otpService.createChallenge({
+            userId: targetUser.id,
             email: data.email,
-            password: data.password
+            purpose: "registration",
+            sealedSession: otpService.sealSessionToken(data.password)
         });
 
-        if (!signInError && sessionData?.session?.access_token) {
-            setAuthCookie(res, sessionData.session.access_token);
+        try {
+            await emailService.sendOtpEmail({
+                to: data.email,
+                otp: challenge.otp,
+                purpose: "registration",
+                fullName: data.name
+            });
+        } catch (emailErr) {
+            otpService.invalidateChallenge(challenge.challengeId);
+            if (createdNewUser) {
+                await supabaseAdmin.auth.admin.deleteUser(targetUser.id).catch(() => {});
+            }
+            throw emailErr;
         }
 
-        const formattedUser = formatSupabaseUser(created.user);
         return sendSuccess(res, {
             status: 201,
-            message: "Account created successfully",
+            message: "We've sent a 6-digit verification code to your email address.",
+            data: {
+                requiresOtp: true,
+                challengeId: challenge.challengeId,
+                email: data.email,
+                expiresInSeconds: challenge.expiresInSeconds,
+                resendCooldownSeconds: challenge.resendCooldownSeconds
+            },
+            extra: {
+                requiresOtp: true
+            }
+        });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function verifyRegistrationOtp(req, res, next) {
+    try {
+        const parsed = verifyOtpSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
+            });
+        }
+
+        const { challengeId, email, otp } = parsed.data;
+        const verified = otpService.verifyChallenge({
+            challengeId,
+            email,
+            purpose: "registration",
+            otp
+        });
+
+        const { data: userRes, error: fetchErr } = await supabaseAdmin.auth.admin.getUserById(verified.userId);
+        if (fetchErr || !userRes?.user) {
+            return sendError(res, {
+                status: 404,
+                message: "Pending registration account not found.",
+                code: "ACCOUNT_NOT_FOUND"
+            });
+        }
+
+        const meta = userRes.user.user_metadata || {};
+        const { data: updated, error: confirmErr } = await supabaseAdmin.auth.admin.updateUserById(verified.userId, {
+            email_confirm: true,
+            user_metadata: {
+                ...meta,
+                otp_verified: true
+            }
+        });
+
+        if (confirmErr || !updated?.user) {
+            return sendError(res, {
+                status: 500,
+                message: "Unable to complete account verification. Please try again.",
+                code: "VERIFICATION_FAILED"
+            });
+        }
+
+        try {
+            const { error: profileError } = await supabaseAdmin.from("profiles").upsert({
+                id: updated.user.id,
+                full_name: meta.full_name || "",
+                phone: meta.phone || ""
+            });
+            if (profileError) {
+                logger.warn("[supabase] Profile sync warning", profileError.message);
+            }
+        } catch (profileErr) {
+            logger.warn("[supabase] Profile sync failed", profileErr.message);
+        }
+
+        let accessToken = null;
+        if (verified.sealedSession) {
+            try {
+                const pendingPassword = otpService.unsealSessionToken(verified.sealedSession);
+                const { data: sessionData, error: signInErr } = await supabase.auth.signInWithPassword({
+                    email,
+                    password: pendingPassword
+                });
+                if (!signInErr && sessionData?.session?.access_token) {
+                    accessToken = sessionData.session.access_token;
+                    setAuthCookie(res, accessToken);
+                }
+            } catch (signInCatchErr) {
+                logger.warn("[auth] Post-registration auto-login warning", signInCatchErr.message);
+            }
+        }
+
+        const formattedUser = formatSupabaseUser(updated.user);
+        return sendSuccess(res, {
+            status: 200,
+            message: "Your account has been created successfully!",
             data: {
                 user: formattedUser,
-                accessToken: sessionData?.session?.access_token || null
+                accessToken
             },
             extra: {
                 user: formattedUser
+            }
+        });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function resendRegistrationOtp(req, res, next) {
+    try {
+        const parsed = resendOtpSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
+            });
+        }
+
+        const { challengeId, email } = parsed.data;
+        const challenge = otpService.resendChallenge({
+            challengeId,
+            email,
+            purpose: "registration"
+        });
+
+        const user = await findSupabaseUserByEmail(email);
+        const fullName = user?.user_metadata?.full_name || "";
+
+        try {
+            await emailService.sendOtpEmail({
+                to: email,
+                otp: challenge.otp,
+                purpose: "registration",
+                fullName
+            });
+        } catch (emailErr) {
+            otpService.invalidateChallenge(challenge.challengeId);
+            throw emailErr;
+        }
+
+        return sendSuccess(res, {
+            message: "A new 6-digit verification code has been sent to your email address.",
+            data: {
+                challengeId: challenge.challengeId,
+                email,
+                expiresInSeconds: challenge.expiresInSeconds,
+                resendCooldownSeconds: challenge.resendCooldownSeconds
             }
         });
     } catch (err) {
@@ -155,9 +356,10 @@ async function login(req, res, next) {
     try {
         const parsed = loginSchema.safeParse(req.body);
         if (!parsed.success) {
-            return res.status(400).json({
-                success: false,
-                error: parsed.error.errors[0].message
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
             });
         }
 
@@ -168,25 +370,140 @@ async function login(req, res, next) {
             password
         });
 
-        if (error || !data?.user || !data?.session) {
+        if (error || !data?.user || !data?.session || !isUserEmailVerified(data.user)) {
             return sendError(res, {
                 status: 401,
-                message: "Invalid email or password.",
+                message: "Invalid email or password, or email not yet verified.",
                 code: "INVALID_CREDENTIALS"
             });
         }
 
-        setAuthCookie(res, data.session.access_token);
+        const sealedSession = otpService.sealSessionToken(data.session.access_token);
+        const challenge = otpService.createChallenge({
+            userId: data.user.id,
+            email,
+            purpose: "login",
+            sealedSession
+        });
+
+        try {
+            await emailService.sendOtpEmail({
+                to: email,
+                otp: challenge.otp,
+                purpose: "login",
+                fullName: data.user.user_metadata?.full_name || ""
+            });
+        } catch (emailErr) {
+            otpService.invalidateChallenge(challenge.challengeId);
+            throw emailErr;
+        }
+
+        return sendSuccess(res, {
+            message: "We've sent a 6-digit login verification code to your registered email.",
+            data: {
+                requiresOtp: true,
+                challengeId: challenge.challengeId,
+                email,
+                expiresInSeconds: challenge.expiresInSeconds,
+                resendCooldownSeconds: challenge.resendCooldownSeconds
+            },
+            extra: {
+                requiresOtp: true
+            }
+        });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function verifyLoginOtp(req, res, next) {
+    try {
+        const parsed = verifyOtpSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
+            });
+        }
+
+        const { challengeId, email, otp } = parsed.data;
+        const verified = otpService.verifyChallenge({
+            challengeId,
+            email,
+            purpose: "login",
+            otp
+        });
+
+        const accessToken = otpService.unsealSessionToken(verified.sealedSession);
+        const { data, error } = await supabase.auth.getUser(accessToken);
+
+        if (error || !data?.user) {
+            return sendError(res, {
+                status: 401,
+                message: "Login session expired. Please sign in again.",
+                code: "SESSION_EXPIRED"
+            });
+        }
+
+        setAuthCookie(res, accessToken);
 
         const formattedUser = formatSupabaseUser(data.user);
         return sendSuccess(res, {
             message: "Login successful.",
             data: {
                 user: formattedUser,
-                accessToken: data.session.access_token
+                accessToken
             },
             extra: {
                 user: formattedUser
+            }
+        });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function resendLoginOtp(req, res, next) {
+    try {
+        const parsed = resendOtpSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return sendError(res, {
+                status: 400,
+                message: parsed.error.errors[0].message,
+                code: "VALIDATION_ERROR"
+            });
+        }
+
+        const { challengeId, email } = parsed.data;
+        const challenge = otpService.resendChallenge({
+            challengeId,
+            email,
+            purpose: "login"
+        });
+
+        const user = await findSupabaseUserByEmail(email);
+        const fullName = user?.user_metadata?.full_name || "";
+
+        try {
+            await emailService.sendOtpEmail({
+                to: email,
+                otp: challenge.otp,
+                purpose: "login",
+                fullName
+            });
+        } catch (emailErr) {
+            otpService.invalidateChallenge(challenge.challengeId);
+            throw emailErr;
+        }
+
+        return sendSuccess(res, {
+            message: "A new 6-digit login verification code has been sent to your registered email.",
+            data: {
+                challengeId: challenge.challengeId,
+                email,
+                expiresInSeconds: challenge.expiresInSeconds,
+                resendCooldownSeconds: challenge.resendCooldownSeconds
             }
         });
     } catch (err) {
@@ -218,7 +535,11 @@ function logout(_req, res) {
 
 module.exports = {
     register,
+    verifyRegistrationOtp,
+    resendRegistrationOtp,
     login,
+    verifyLoginOtp,
+    resendLoginOtp,
     me,
     logout
 };

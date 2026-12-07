@@ -59,14 +59,38 @@
             <p id="loginMessage" class="form-message" aria-live="polite"></p>
         </form>
 
+        <div id="loginOtpSection" class="otp-section" hidden>
+            <h2 class="otp-heading">Verify Your Identity</h2>
+            <p class="otp-subtitle">We've sent a 6-digit login verification code to <strong id="loginOtpEmailDisplay"></strong>.</p>
+
+            <div class="otp-inputs" id="loginOtpInputs" role="group" aria-label="6-digit login verification code">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 1">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 2">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 3">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 4">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 5">
+                <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 6">
+            </div>
+
+            <p id="loginOtpTimer" class="otp-timer">Code expires in 05:00</p>
+
+            <button type="button" id="verifyLoginOtpBtn" class="main-btn full-btn">VERIFY &amp; LOGIN</button>
+
+            <div class="otp-actions">
+                <button type="button" id="resendLoginOtpBtn" class="secondary-btn">Resend OTP</button>
+                <button type="button" id="changeLoginAccountBtn" class="secondary-btn">Change Account</button>
+            </div>
+
+            <p id="loginOtpMessage" class="form-message" aria-live="polite"></p>
+        </div>
+
         <p class="form-switch">
             New to BriefReady?
             <a href="registration.html">Create an account</a>
         </p>
 
         <p class="small-note">
-            This frontend demo does not securely verify passwords.
-            Connect a backend for real authentication.
+            Protected by BriefReady two-step email OTP verification.
         </p>
     </section>
 </main>
@@ -75,6 +99,6 @@
     <p>© 2026 BRIEFREADY | TEAM MONARCH'S</p>
 </footer>
 
-<script src="js/script.js"></script>
+<script type="module" src="js/script.js"></script>
 </body>
 </html>

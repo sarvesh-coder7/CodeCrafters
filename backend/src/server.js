@@ -2,6 +2,7 @@ const http = require("http");
 const app = require("./app");
 const env = require("./config/env");
 const logger = require("./utils/logger");
+const { verifySmtpConnection } = require("./services/emailService");
 
 let server = null;
 
@@ -22,6 +23,14 @@ function startServer() {
             "Status: Running",
             ""
         ].join("\n"));
+
+        verifySmtpConnection().then((status) => {
+            if (status.connected) {
+                logger.info("Gmail SMTP connection verified.");
+            } else {
+                logger.warn("SMTP verification failed at startup", status.error);
+            }
+        });
     });
 
     server.on("error", (err) => {
