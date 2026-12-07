@@ -123,3 +123,65 @@ test("getAiHealth returns provider configuration without exposing secrets", () =
     assert.equal(serialized.includes("gsk_"), false);
     assert.equal(serialized.includes("sb_secret"), false);
 });
+
+test("generateWithFallback retries once on schema validation failure then falls back to next provider", async () => {
+    let p1Calls = 0;
+    const badOutputProvider = {
+        name: "groq",
+        isConfigured: () => true,
+        generate: async () => {
+            p1Calls += 1;
+            return "invalid json";
+        }
+    };
+    const goodProvider = {
+        name: "gemini",
+        isConfigured: () => true,
+        generate: async () => JSON.stringify({ projectTitle: "Sweet Cravings Bakery" })
+    };
+
+    const res = await generateWithFallback(
+        { systemPrompt: "sys", userPrompt: "usr" },
+        [badOutputProvider, goodProvider],
+        {
+            maxRetries: 0,
+            validateResponse: (txt) => {
+                const parsed = JSON.parse(txt);
+                if (!parsed.projectTitle) throw new Error("Missing projectTitle");
+                return parsed;
+            }
+        }
+    );
+
+    assert.equal(p1Calls, 2); // initial + 1 correction retry
+    assert.equal(res.provider, "gemini");
+    assert.equal(res.parsed.projectTitle, "Sweet Cravings Bakery");
+});
+
+test("generateWithFallback skips retry when 429 retryAfterMs exceeds 12s and falls back immediately", async () => {
+    let groqCalls = 0;
+    const rateLimited = {
+        name: "groq",
+        isConfigured: () => true,
+        generate: async () => {
+            groqCalls += 1;
+            const err = new Error("Groq API HTTP 429: Rate limit reached");
+            err.retryAfterMs = 25000;
+            throw err;
+        }
+    };
+    const backup = {
+        name: "gemini",
+        isConfigured: () => true,
+        generate: async () => JSON.stringify({ projectTitle: "Recovered via Backup" })
+    };
+
+    const res = await generateWithFallback(
+        { systemPrompt: "sys", userPrompt: "usr" },
+        [rateLimited, backup],
+        { maxRetries: 2 }
+    );
+
+    assert.equal(groqCalls, 1);
+    assert.equal(res.provider, "gemini");
+});

@@ -43,7 +43,16 @@ async function generateWithGemini({ systemPrompt, userPrompt, images = [] }) {
     });
 
     if (!response.ok) {
-        throw new Error(`Gemini API HTTP ${response.status}`);
+        const rawErr = await response.text().catch(() => "");
+        let detail = rawErr;
+        try {
+            const parsedErr = JSON.parse(rawErr);
+            detail = parsedErr?.error?.message || rawErr;
+        } catch (_err) {}
+
+        const err = new Error(`Gemini API HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 180)}` : ""}`);
+        err.status = response.status;
+        throw err;
     }
 
     const data = await response.json();
@@ -68,8 +77,14 @@ function isConfigured() {
     return Boolean(apiKey && model);
 }
 
+function isKeyFormatValid() {
+    const { apiKey } = env.ai.gemini;
+    return /^AIza/.test(String(apiKey || "").trim());
+}
+
 module.exports = {
     name: "gemini",
     isConfigured,
+    isKeyFormatValid,
     generate: generateWithGemini
 };

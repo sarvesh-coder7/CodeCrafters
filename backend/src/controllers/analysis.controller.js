@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { z } = require("zod");
 const env = require("../config/env");
 const { cleanupUploadedFiles } = require("../middleware/upload.middleware");
@@ -10,6 +11,7 @@ const chatService = require("../services/chatService");
 const logger = require("../utils/logger");
 
 const uuidSchema = z.string().trim().uuid();
+const inFlightRequests = new Map();
 
 function buildConversationContext(existingMessages, latestMessage) {
     if (!Array.isArray(existingMessages) || existingMessages.length === 0) {
@@ -98,12 +100,34 @@ async function analyse(req, res, next) {
         }
 
         const combinedConversation = buildConversationContext(existingMessages, conversation);
+        const dedupeKey = crypto
+            .createHash("sha256")
+            .update(`${req.user.id}:${conversationId || "new"}:${conversation}:${attachmentNames.join(",")}`)
+            .digest("hex");
 
-        const { providerUsed, analysis } = await analyzeRequirements({
+        if (inFlightRequests.has(dedupeKey)) {
+            return res.status(409).json({
+                success: false,
+                error: "An analysis for this exact request is already in progress. Please wait a moment."
+            });
+        }
+
+        let providerUsed;
+        let analysis;
+        const analysisPromise = analyzeRequirements({
             conversation: combinedConversation,
             documents,
             images
         });
+        inFlightRequests.set(dedupeKey, analysisPromise);
+
+        try {
+            const result = await analysisPromise;
+            providerUsed = result.providerUsed;
+            analysis = result.analysis;
+        } finally {
+            inFlightRequests.delete(dedupeKey);
+        }
 
         const analysisId = saveAnalysis({
             userId: req.user.id,

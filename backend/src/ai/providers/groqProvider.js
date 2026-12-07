@@ -1,5 +1,19 @@
 const env = require("../../config/env");
 
+function parseDurationMs(headerValue) {
+    if (!headerValue) return 0;
+    const str = String(headerValue).trim();
+    if (/^\d+(\.\d+)?$/.test(str)) {
+        return Math.ceil(Number(str) * 1000);
+    }
+    let totalMs = 0;
+    const minMatch = str.match(/(\d+(?:\.\d+)?)m/i);
+    const secMatch = str.match(/(\d+(?:\.\d+)?)s/i);
+    if (minMatch) totalMs += Number(minMatch[1]) * 60000;
+    if (secMatch) totalMs += Number(secMatch[1]) * 1000;
+    return Math.ceil(totalMs);
+}
+
 async function generateWithGroq({ systemPrompt, userPrompt, images = [] }) {
     const { apiKey, baseUrl, model } = env.ai.groq;
 
@@ -32,6 +46,7 @@ async function generateWithGroq({ systemPrompt, userPrompt, images = [] }) {
         body: JSON.stringify({
             model,
             temperature: 0.2,
+            max_tokens: 4500,
             response_format: { type: "json_object" },
             messages: [
                 { role: "system", content: systemPrompt },
@@ -42,8 +57,25 @@ async function generateWithGroq({ systemPrompt, userPrompt, images = [] }) {
     });
 
     if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        throw new Error(`Groq API HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`);
+        const rawErr = await response.text().catch(() => "");
+        let detail = rawErr;
+        try {
+            const parsedErr = JSON.parse(rawErr);
+            detail = parsedErr?.error?.message || rawErr;
+        } catch (_err) {}
+
+        const err = new Error(`Groq API HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 180)}` : ""}`);
+        err.status = response.status;
+
+        if (response.status === 429) {
+            const retryAfterMs =
+                parseDurationMs(response.headers.get("retry-after")) ||
+                parseDurationMs(response.headers.get("x-ratelimit-reset-tokens"));
+            if (retryAfterMs > 0) {
+                err.retryAfterMs = retryAfterMs;
+            }
+        }
+        throw err;
     }
 
     const data = await response.json();

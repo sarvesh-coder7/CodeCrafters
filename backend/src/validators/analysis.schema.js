@@ -1,13 +1,22 @@
 const { z } = require("zod");
 
+const nullableString = (fallback = "") =>
+    z.preprocess((v) => (v === null || v === undefined ? fallback : String(v)), z.string());
+
+const nullableStringArray = () =>
+    z.preprocess(
+        (v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined).map((x) => String(x)) : []),
+        z.array(z.string())
+    );
+
 const evidenceItemSchema = z.object({
-    requirement: z.string().default(""),
+    requirement: nullableString(""),
     classification: z.enum(["CONFIRMED", "UNCLEAR", "MISSING"]).default("CONFIRMED"),
-    sourcePhrase: z.string().default(""),
+    sourcePhrase: nullableString(""),
     sourceType: z.enum(["conversation", "document", "image", "none"]).default("conversation"),
     filename: z.string().nullable().default(null),
     pageNumber: z.union([z.number(), z.string()]).nullable().default(null),
-    confidenceNote: z.string().optional().default("")
+    confidenceNote: nullableString("").optional().default("")
 });
 
 const blueprintSchema = z.object({
@@ -281,9 +290,91 @@ function extractJsonFromText(rawText) {
     }
 }
 
-function parseAndValidateAnalysis(rawText) {
+function deriveProjectTitleFromContext(sourceContext = "") {
+    const clean = String(sourceContext || "")
+        .replace(/\[SOURCE:[^\]]+\]/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    if (!clean) return "";
+    const firstSentence = clean.split(/[.!?\n]/)[0].trim();
+    const words = firstSentence.split(" ").filter(Boolean).slice(0, 7).join(" ");
+    if (!words) return "";
+    return words.length > 60 ? `${words.slice(0, 57).trim()}...` : words;
+}
+
+function normalizeRawAnalysisPayload(raw, options = {}) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("AI provider returned a non-object JSON payload.");
+    }
+
+    const normalized = { ...raw };
+
+    const candidateTitle = [
+        normalized.projectTitle,
+        normalized.title,
+        normalized.project_title,
+        normalized.blueprint?.projectOverview?.projectName,
+        normalized.report?.projectTitle,
+        deriveProjectTitleFromContext(options.sourceContext)
+    ]
+        .map((v) => (typeof v === "string" ? v.trim() : ""))
+        .find((v) => v.length > 0);
+
+    if (candidateTitle) {
+        normalized.projectTitle = candidateTitle;
+    }
+
+    if (normalized.projectOverview === null || normalized.projectOverview === undefined) {
+        normalized.projectOverview = normalized.blueprint?.projectOverview?.detailedExplanation || "";
+    }
+    if (normalized.projectObjective === null || normalized.projectObjective === undefined) {
+        normalized.projectObjective = normalized.blueprint?.projectOverview?.proposedSolution || "";
+    }
+    if (typeof normalized.budget === "number") {
+        normalized.budget = String(normalized.budget);
+    }
+    if (typeof normalized.timeline === "number") {
+        normalized.timeline = String(normalized.timeline);
+    }
+    for (const arrField of [
+        "targetUsers", "deliverables", "functionalRequirements", "nonFunctionalRequirements",
+        "pagesAndModules", "designRequirements", "constraints", "responsibilities",
+        "acceptanceCriteria", "confirmed", "unclear", "missing", "clientQuestions",
+        "suggestionsNotConfirmed", "limitations"
+    ]) {
+        if (normalized[arrField] === null) {
+            normalized[arrField] = [];
+        } else if (Array.isArray(normalized[arrField])) {
+            normalized[arrField] = normalized[arrField]
+                .filter((x) => x !== null && x !== undefined)
+                .map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+        }
+    }
+    if (normalized.developerHandoff && typeof normalized.developerHandoff === "object") {
+        const dh = { ...normalized.developerHandoff };
+        for (const strKey of ["projectOverview", "projectScope", "userWorkflow", "finalImplementationReadiness"]) {
+            if (dh[strKey] === null) dh[strKey] = "";
+        }
+        normalized.developerHandoff = dh;
+    }
+
+    // Ensure the response actually contains meaningful brief data
+    const hasCoreContent = Boolean(
+        (typeof normalized.projectOverview === "string" && normalized.projectOverview.trim()) ||
+        (Array.isArray(normalized.confirmed) && normalized.confirmed.length > 0) ||
+        (Array.isArray(normalized.functionalRequirements) && normalized.functionalRequirements.length > 0)
+    );
+    if (!hasCoreContent && !normalized.projectTitle) {
+        throw new Error("AI output failed schema validation: projectTitle and core brief content are empty.");
+    }
+
+    return normalized;
+}
+
+function parseAndValidateAnalysis(rawText, options = {}) {
     const parsedJson = extractJsonFromText(rawText);
-    const result = analysisOutputSchema.safeParse(parsedJson);
+    const normalized = normalizeRawAnalysisPayload(parsedJson, options);
+    const result = analysisOutputSchema.safeParse(normalized);
     if (!result.success) {
         const issues = result.error.errors.map(e => `${e.path.join(".")}: ${e.message}`).join("; ");
         throw new Error(`AI output failed schema validation: ${issues}`);
@@ -293,5 +384,7 @@ function parseAndValidateAnalysis(rawText) {
 
 module.exports = {
     analysisOutputSchema,
+    extractJsonFromText,
+    normalizeRawAnalysisPayload,
     parseAndValidateAnalysis
 };

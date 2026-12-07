@@ -12,6 +12,8 @@ const PROVIDER_REGISTRY = {
     grok: grokProvider
 };
 
+const MAX_TRANSIENT_WAIT_MS = 8000;
+
 function getOrderedProviders() {
     const order = [env.ai.primaryProvider, ...env.ai.fallbackProviders];
     const seen = new Set();
@@ -36,7 +38,9 @@ function getOrderedProviders() {
 function isTransientError(err) {
     const msg = String(err && err.message ? err.message : "").toLowerCase();
     if (msg.includes("configuration incomplete")) return false;
+    if (msg.includes("quota exceeded") || msg.includes("insufficient_quota")) return false;
     if (/http (400|401|403|404)\b/.test(msg)) return false;
+    if (err && err.retryAfterMs && err.retryAfterMs > 12000) return false;
     if (/http (408|429|500|502|503|504)\b/.test(msg)) return true;
     if (msg.includes("timeout") || msg.includes("timed out") || msg.includes("aborted")) return true;
     if (msg.includes("fetch failed") || msg.includes("network") || msg.includes("econnreset") || msg.includes("enotfound")) return true;
@@ -58,7 +62,10 @@ async function callWithRetries(provider, payload, maxRetries) {
             if (!canRetry) {
                 throw err;
             }
-            const delayMs = Math.min(400 * Math.pow(2, attempt), 3000);
+            const backoffMs = Math.min(800 * Math.pow(2, attempt), MAX_TRANSIENT_WAIT_MS);
+            const delayMs = err.retryAfterMs
+                ? Math.min(Math.max(err.retryAfterMs, backoffMs), MAX_TRANSIENT_WAIT_MS)
+                : backoffMs;
             logger.warn(`[AI ProviderManager] Transient error on "${provider.name}" (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delayMs}ms`);
             await sleep(delayMs);
         }
@@ -66,9 +73,32 @@ async function callWithRetries(provider, payload, maxRetries) {
     throw lastErr;
 }
 
+async function generateAndValidateWithProvider(provider, payload, maxRetries, validateResponse) {
+    let rawText = await callWithRetries(provider, payload, maxRetries);
+
+    if (typeof validateResponse !== "function") {
+        return { rawText, parsed: null };
+    }
+
+    try {
+        const parsed = validateResponse(rawText);
+        return { rawText, parsed };
+    } catch (validationErr) {
+        logger.warn(`[AI ProviderManager] Output validation failed on "${provider.name}": ${validationErr.message}. Attempting single correction retry.`);
+        const correctionPayload = {
+            ...payload,
+            userPrompt: `${payload.userPrompt}\n\nCORRECTION REQUIRED: Your previous JSON response failed schema validation (${validationErr.message}). Return ONLY valid JSON matching the required schema with a non-empty "projectTitle" and complete project brief fields.`
+        };
+        rawText = await provider.generate(correctionPayload);
+        const parsed = validateResponse(rawText);
+        return { rawText, parsed };
+    }
+}
+
 async function generateWithFallback(payload, customProviders = null, options = {}) {
     const providers = Array.isArray(customProviders) ? customProviders : getOrderedProviders();
     const maxRetries = options.maxRetries !== undefined ? options.maxRetries : env.ai.maxRetries;
+    const validateResponse = options.validateResponse;
     const errors = [];
 
     for (const provider of providers) {
@@ -80,11 +110,17 @@ async function generateWithFallback(payload, customProviders = null, options = {
 
         try {
             logger.info(`[AI ProviderManager] Attempting analysis with provider "${provider.name}"`);
-            const rawText = await callWithRetries(provider, payload, maxRetries);
-            logger.info(`[AI ProviderManager] Provider "${provider.name}" succeeded`);
+            const { rawText, parsed } = await generateAndValidateWithProvider(
+                provider,
+                payload,
+                maxRetries,
+                validateResponse
+            );
+            logger.info(`[AI ProviderManager] Provider "${provider.name}" succeeded and passed validation`);
             return {
                 provider: provider.name,
                 rawText,
+                parsed,
                 fallbackErrors: errors
             };
         } catch (err) {
@@ -109,11 +145,16 @@ function getAiHealth() {
     const ordered = getOrderedProviders();
     const providers = ordered.map((p) => {
         const cfg = env.ai[p.name] || {};
-        return {
+        const configured = typeof p.isConfigured === "function" ? p.isConfigured() : true;
+        const entry = {
             name: p.name,
-            configured: typeof p.isConfigured === "function" ? p.isConfigured() : true,
+            configured,
             model: cfg.model || null
         };
+        if (configured && typeof p.isKeyFormatValid === "function" && !p.isKeyFormatValid()) {
+            entry.warning = `${p.name.toUpperCase()}_API_KEY format appears invalid.`;
+        }
+        return entry;
     });
 
     const configuredProviders = providers.filter((p) => p.configured).map((p) => p.name);

@@ -141,6 +141,28 @@ test("parseAndValidateAnalysis rejects malformed AI output", () => {
     assert.throws(() => parseAndValidateAnalysis("not json at all"), /malformed JSON/i);
 });
 
+test("parseAndValidateAnalysis handles markdown code fences, numeric budget, and empty projectTitle fallback", () => {
+    const fenced = "```json\n" + JSON.stringify({
+        projectTitle: "",
+        projectOverview: "A bakery showcase and WhatsApp order enquiry website.",
+        budget: 15000,
+        timeline: "2 weeks",
+        confirmed: ["Showcase cakes and pastries", null],
+        blueprint: {
+            projectOverview: {
+                projectName: "Sweet Cravings Bakery Website"
+            }
+        }
+    }) + "\n```";
+
+    const parsed = parseAndValidateAnalysis(fenced, {
+        sourceContext: "Hi, I own a small bakery called Sweet Cravings in Chennai."
+    });
+    assert.equal(parsed.projectTitle, "Sweet Cravings Bakery Website");
+    assert.equal(parsed.budget, "15000");
+    assert.equal(parsed.confirmed.length, 1);
+});
+
 test("formatAnalysisBrief derives clientQuestions when missing is populated but questions are empty", () => {
     const formatted = formatAnalysisBrief({
         projectTitle: "Test",

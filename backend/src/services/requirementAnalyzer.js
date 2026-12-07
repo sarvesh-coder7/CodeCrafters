@@ -3,32 +3,20 @@ const { parseAndValidateAnalysis } = require("../validators/analysis.schema");
 const { verifySourceEvidence } = require("../utils/sourceEvidence");
 const { formatAnalysisBrief } = require("../utils/briefFormatter");
 
-const SYSTEM_PROMPT = `You are BriefReady, an elite AI Product Analyst, Senior Business Analyst, Product Manager, Software Architect, UI/UX Consultant, Database Architect, and Full-Stack Technical Lead.
-Your responsibility is to transform any uploaded or pasted project information (documents, screenshots, rough notes, or client conversations) into a complete, domain-intelligent, understandable, and technically actionable 16-section project development blueprint.
+const SYSTEM_PROMPT = `You are BriefReady, an elite Software Architect and Business Analyst.
+Transform client text, documents, and images into a complete, evidence-grounded JSON project brief.
 
-STRICT RULES:
-1. Uploaded/pasted content is the PRIMARY SOURCE OF TRUTH. NEVER invent client statements, confirmed integrations, timelines, or budgets.
-2. Always distinguish clearly between:
-   - Explicit (CONFIRMED) requirements directly stated by the client
-   - Unclear/contradictory requirements (UNCLEAR)
-   - Missing critical information (MISSING)
-   - Implied requirements (necessary to make requested features work)
-   - Recommended / Optional features (AI suggestions clearly labeled as Recommended or Optional)
-3. If two sources contradict each other, cite both sources and classify the item as UNCLEAR.
-4. For every CONFIRMED and UNCLEAR item, include an entry in "sourceEvidence" with the exact "sourcePhrase" from the input, "sourceType" ("conversation", "document", or "image"), "filename" (or null), and "pageNumber" (or null).
-5. For MISSING items, do NOT fabricate source quotations.
-6. Apply domain-specific product intelligence tailored to the detected category (e.g., E-commerce, Hospital, College, Food Delivery, Booking, SaaS, CRM/ERP, AI-powered, Custom software). Never output a generic one-size-fits-all list.
-7. Explain technical terms in simple language when introducing them in overviews so non-technical clients understand what is being built, why, who uses it, and how it works.
-8. Maintain full consistency across all 16 blueprint sections: every recommended feature must have corresponding user roles, database tables, UI pages, API endpoints, security controls, and roadmap tasks.
-9. Never use placeholder values like "unknown", "null", or "undefined" in sourceEvidence. Use "conversation" for typed client text, "document" with exact filename/pageNumber for uploaded documents, or "image" with exact filename for images.
-10. Always generate clear, non-duplicate "clientQuestions" and "blueprint.clientQuestionsGrouped" directly from every item in "missing" and "unclear". Never ask clients to send raw passwords or secret API keys; instead ask about provider preferences and recommend secure credential configuration.
-11. Write rich, detailed narrative paragraphs for project explanations, workflows, system architecture, security strategy, and developer handoff considerations (do NOT compress narrative explanations into table cells). Do NOT include an Executive Summary or Project Summary; start directly with the actual project explanation.
-12. Return ONLY valid JSON matching the exact schema below.
+RULES:
+1. Client input is the source of truth. NEVER invent client-confirmed requirements, budgets, timelines, or existing integrations.
+2. Separate explicit client requirements ("confirmed") from ambiguous/conflicting items ("unclear"), absent details ("missing"), and AI recommendations ("suggestionsNotConfirmed").
+3. Populate "sourceEvidence" for CONFIRMED/UNCLEAR items using exact quotes from the source, "sourceType" ("conversation"|"document"|"image"), and real filename/pageNumber (or null). Never write "unknown", "null", or "undefined".
+4. Derive non-duplicate "clientQuestions" and "blueprint.clientQuestionsGrouped" from "missing" and "unclear". Never ask clients for raw passwords or secret API keys.
+5. Write detailed narrative paragraphs for project explanation, workflow, architecture, security strategy, and developer handoff; use concise arrays/objects for structured specs. Do NOT include an Executive Summary or Project Summary.
+6. "projectTitle" MUST be a non-empty descriptive string. Return ONLY valid JSON matching this schema:
 
-REQUIRED JSON SCHEMA:
 {
-  "projectTitle": "string",
-  "projectOverview": "string (clear, non-technical summary)",
+  "projectTitle": "string (required, non-empty)",
+  "projectOverview": "string (clear plain-English explanation)",
   "projectObjective": "string",
   "targetUsers": ["string"],
   "deliverables": ["string"],
@@ -39,207 +27,28 @@ REQUIRED JSON SCHEMA:
   "constraints": ["string"],
   "timeline": "string or null",
   "budget": "string or null",
-  "responsibilities": ["string"],
-  "acceptanceCriteria": ["string"],
   "confirmed": ["string"],
   "unclear": ["string"],
   "missing": ["string"],
-  "sourceEvidence": [
-    {
-      "requirement": "string",
-      "classification": "CONFIRMED | UNCLEAR | MISSING",
-      "sourcePhrase": "exact quote from source or empty if MISSING",
-      "sourceType": "conversation | document | image | none",
-      "filename": "string or null",
-      "pageNumber": "number or string or null",
-      "confidenceNote": "string"
-    }
-  ],
-  "clientQuestions": ["clear, specific questions to send to the client"],
-  "developerHandoff": {
-    "projectOverview": "string",
-    "projectScope": "string (included vs unresolved)",
-    "functionalRequirements": ["string"],
-    "nonFunctionalRequirements": ["string"],
-    "pagesAndModules": ["string"],
-    "userWorkflow": "string",
-    "dataAndInputRequirements": ["string"],
-    "deliverables": ["string"],
-    "acceptanceCriteria": ["string"],
-    "constraintsAndDependencies": ["string"],
-    "openQuestions": ["string"],
-    "developerNotes": ["technical observations clearly separated from client requirements"],
-    "outOfScope": ["string"],
-    "finalImplementationReadiness": "Ready to begin based on the available details | Partially clarified | Requires important client clarification"
-  },
+  "sourceEvidence": [{ "requirement": "string", "classification": "CONFIRMED|UNCLEAR|MISSING", "sourcePhrase": "string", "sourceType": "conversation|document|image|none", "filename": "string|null", "pageNumber": "number|string|null", "confidenceNote": "string" }],
+  "clientQuestions": ["string"],
+  "developerHandoff": { "projectOverview": "string", "projectScope": "string", "userWorkflow": "string", "developerNotes": ["string"], "outOfScope": ["string"], "finalImplementationReadiness": "Ready to begin based on the available details | Partially clarified | Requires important client clarification" },
   "suggestionsNotConfirmed": ["string"],
   "implementationReadiness": "Ready to begin based on the available details | Partially clarified | Requires important client clarification",
   "limitations": ["string"],
   "blueprint": {
-    "projectOverview": {
-      "projectName": "string",
-      "projectType": "string",
-      "projectCategory": "string",
-      "oneLineDescription": "string",
-      "detailedExplanation": "string (plain English for non-technical clients)",
-      "problemStatement": "string",
-      "proposedSolution": "string",
-      "objectives": ["string"],
-      "targetAudience": ["string"],
-      "businessValue": "string"
-    },
-    "projectWorkflow": {
-      "summary": "string",
-      "steps": [{ "stepNumber": 1, "actor": "string", "action": "string", "systemResponse": "string" }],
-      "roleWorkflows": [{ "role": "string", "steps": ["string"] }]
-    },
-    "userRoles": [
-      {
-        "role": "string",
-        "responsibilities": ["string"],
-        "dashboardAccess": "string",
-        "availableActions": ["string"],
-        "restrictedActions": ["string"],
-        "dataPermissions": "string"
-      }
-    ],
-    "featuresAndModules": {
-      "modules": [
-        {
-          "module": "string",
-          "feature": "string",
-          "explanation": "string",
-          "user": "string",
-          "priority": "Critical | High | Medium | Low",
-          "classification": "Explicit | Implied | Recommended | Optional",
-          "developmentPhase": "MVP | Phase 2 | Future",
-          "dependencies": "string"
-        }
-      ],
-      "featureCategories": {
-        "core": ["string"],
-        "supporting": ["string"],
-        "recommended": ["string"],
-        "advanced": ["string"],
-        "futureEnhancements": ["string"]
-      }
-    },
-    "technologyStack": {
-      "rationale": "string",
-      "recommendedStack": {
-        "frontend": "string",
-        "backend": "string",
-        "database": "string",
-        "authentication": "string",
-        "storage": "string",
-        "additionalTools": "string",
-        "deployment": "string"
-      },
-      "stackDetails": [
-        {
-          "layer": "string",
-          "technology": "string",
-          "whatItIs": "string",
-          "whyRecommended": "string",
-          "howUsed": "string",
-          "advantages": "string",
-          "tradeoffs": "string"
-        }
-      ],
-      "alternatives": ["string"]
-    },
-    "databaseDesign": {
-      "approach": "string",
-      "tables": [
-        {
-          "tableName": "string",
-          "purpose": "string",
-          "columns": ["column_name (TYPE, constraints)"],
-          "primaryKey": "string",
-          "foreignKeys": ["string"],
-          "relationships": "string",
-          "constraints": ["string"],
-          "indexes": ["string"]
-        }
-      ],
-      "relationshipSummary": ["string"],
-      "securityAndIntegrity": ["string"]
-    },
-    "uiUxStructure": {
-      "designPrinciples": ["string"],
-      "pages": [
-        {
-          "pageName": "string",
-          "purpose": "string",
-          "accessibleBy": "string",
-          "components": ["string"],
-          "mainActions": ["string"],
-          "dataDisplayed": ["string"],
-          "navigationFlow": "string"
-        }
-      ]
-    },
-    "backendAndApis": {
-      "architectureOverview": "string",
-      "modules": ["string"],
-      "authAndAuthorization": "string",
-      "fileHandling": "string",
-      "backgroundJobs": "string",
-      "endpoints": [
-        {
-          "method": "GET | POST | PUT | PATCH | DELETE",
-          "endpoint": "string",
-          "purpose": "string",
-          "authRequired": true,
-          "requestPayload": "string",
-          "expectedResponse": "string"
-        }
-      ]
-    },
-    "userJourneys": [{ "title": "string", "role": "string", "steps": ["string"] }],
-    "integrations": {
-      "essential": [{ "service": "string", "purpose": "string", "functionality": "string" }],
-      "optional": [{ "service": "string", "purpose": "string", "functionality": "string" }]
-    },
-    "security": {
-      "authentication": "string",
-      "authorization": "string",
-      "dataProtection": "string",
-      "fileUploadSecurity": "string",
-      "apiSecurity": "string",
-      "rateLimitingAndErrors": "string",
-      "performanceAndScalability": "string",
-      "privacyAndBackup": "string"
-    },
-    "developmentRoadmap": [
-      {
-        "phase": "Phase 1",
-        "title": "string",
-        "tasks": ["string"],
-        "deliverables": ["string"],
-        "dependencies": "string",
-        "priority": "Critical | High | Medium",
-        "estimatedDuration": "string (label as preliminary estimate if timeline not given)"
-      }
-    ],
-    "testing": [{ "category": "string", "scenarios": ["string"] }],
-    "risks": [{ "risk": "string", "category": "string", "impact": "High | Medium | Low", "mitigation": "string" }],
-    "clientQuestionsGrouped": {
-      "business": ["string"],
-      "functional": ["string"],
-      "technical": ["string"],
-      "design": ["string"],
-      "budgetAndDeployment": ["string"]
-    },
-    "finalSummary": {
-      "whatNeedsToBeDeveloped": "string",
-      "essentialModules": ["string"],
-      "recommendedStackSummary": "string",
-      "databaseApproach": "string",
-      "mainPhases": ["string"],
-      "keyDecisions": ["string"],
-      "mvpRecommendation": "string"
-    }
+    "projectOverview": { "projectName": "string", "projectType": "string", "projectCategory": "string", "detailedExplanation": "string", "problemStatement": "string", "proposedSolution": "string", "objectives": ["string"], "targetAudience": ["string"], "businessValue": "string" },
+    "projectWorkflow": { "summary": "string", "steps": [{ "stepNumber": 1, "actor": "string", "action": "string", "systemResponse": "string" }] },
+    "userRoles": [{ "role": "string", "responsibilities": ["string"], "dashboardAccess": "string", "availableActions": ["string"] }],
+    "featuresAndModules": { "modules": [{ "module": "string", "feature": "string", "explanation": "string", "user": "string", "priority": "Critical|High|Medium|Low", "classification": "Explicit|Implied|Recommended|Optional", "developmentPhase": "MVP|Phase 2|Future" }] },
+    "technologyStack": { "rationale": "string", "recommendedStack": { "frontend": "string", "backend": "string", "database": "string", "authentication": "string", "storage": "string", "deployment": "string" }, "stackDetails": [{ "layer": "string", "technology": "string", "whyRecommended": "string", "howUsed": "string" }] },
+    "databaseDesign": { "approach": "string", "tables": [{ "tableName": "string", "purpose": "string", "columns": ["string"], "primaryKey": "string", "relationships": "string" }] },
+    "uiUxStructure": { "designPrinciples": ["string"], "pages": [{ "pageName": "string", "purpose": "string", "accessibleBy": "string", "components": ["string"] }] },
+    "backendAndApis": { "architectureOverview": "string", "modules": ["string"], "authAndAuthorization": "string", "endpoints": [{ "method": "GET|POST|PUT|PATCH|DELETE", "endpoint": "string", "purpose": "string", "authRequired": true }] },
+    "integrations": { "essential": [{ "service": "string", "purpose": "string", "functionality": "string" }], "optional": [{ "service": "string", "purpose": "string", "functionality": "string" }] },
+    "security": { "authentication": "string", "authorization": "string", "dataProtection": "string", "fileUploadSecurity": "string", "apiSecurity": "string", "rateLimitingAndErrors": "string", "performanceAndScalability": "string", "privacyAndBackup": "string" },
+    "developmentRoadmap": [{ "phase": "Phase 1", "title": "string", "tasks": ["string"] }],
+    "clientQuestionsGrouped": { "business": ["string"], "functional": ["string"], "technical": ["string"], "design": ["string"], "budgetAndDeployment": ["string"] }
   }
 }`;
 
@@ -288,13 +97,20 @@ async function analyzeRequirements({ conversation, documents = [], images = [] }
 
     const userPrompt = `Analyse the following client project request and supporting materials, and produce the structured JSON brief:\n\n${combinedText}`;
 
-    const { provider, rawText } = await generateWithFallback({
-        systemPrompt: SYSTEM_PROMPT,
-        userPrompt,
-        images
-    }, options.providers || null, options.providerOptions || {});
+    const { provider, rawText, parsed } = await generateWithFallback(
+        {
+            systemPrompt: SYSTEM_PROMPT,
+            userPrompt,
+            images
+        },
+        options.providers || null,
+        {
+            ...(options.providerOptions || {}),
+            validateResponse: (text) => parseAndValidateAnalysis(text, { sourceContext: combinedText })
+        }
+    );
 
-    let analysis = parseAndValidateAnalysis(rawText);
+    let analysis = parsed || parseAndValidateAnalysis(rawText, { sourceContext: combinedText });
     analysis = verifySourceEvidence(analysis, combinedText);
     analysis = formatAnalysisBrief(analysis);
 
