@@ -1,13 +1,13 @@
 const { createClient } = require("@supabase/supabase-js");
 const env = require("./env");
 
-if (!env.supabase.url) {
+if (!env.supabase.url && env.nodeEnv !== "test") {
     console.warn("[supabase] Warning: SUPABASE_URL is missing in .env");
 }
-if (!env.supabase.publishableKey) {
+if (!env.supabase.publishableKey && env.nodeEnv !== "test") {
     console.warn("[supabase] Warning: SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) is missing in .env");
 }
-if (!env.supabase.secretKey) {
+if (!env.supabase.secretKey && env.nodeEnv !== "test") {
     console.warn("[supabase] Warning: SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is missing in .env");
 }
 
@@ -18,17 +18,21 @@ const clientOptions = {
     }
 };
 
-// Public/anon client for standard Supabase Auth operations
+const safeUrl = env.supabase.url || "https://unconfigured.invalid";
+const safePublishableKey = env.supabase.publishableKey || "unconfigured-publishable-key";
+const safeSecretKey = env.supabase.secretKey || "unconfigured-secret-key";
+
+// Public/anon client for standard Supabase Auth operations — NEVER falls back to secretKey
 const supabase = createClient(
-    env.supabase.url,
-    env.supabase.publishableKey || env.supabase.secretKey,
+    safeUrl,
+    safePublishableKey,
     clientOptions
 );
 
 // Trusted server-side admin client for privileged operations only
 const supabaseAdmin = createClient(
-    env.supabase.url,
-    env.supabase.secretKey,
+    safeUrl,
+    safeSecretKey,
     clientOptions
 );
 
@@ -53,25 +57,27 @@ async function checkSupabaseHealth() {
     if (!env.supabase.url || !env.supabase.secretKey) {
         return {
             connected: false,
-            error: "Supabase credentials are not configured."
+            error: "Supabase Auth credentials are not configured."
         };
     }
 
     try {
-        const { error } = await supabaseAdmin.from("profiles").select("id").limit(1);
+        // Verify Supabase Auth API reachability (identity service only; app data lives in MySQL)
+        const { error } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1 });
         if (error) {
             return {
                 connected: false,
-                error: error.message
+                error: "Unable to reach Supabase Auth service."
             };
         }
         return {
-            connected: true
+            connected: true,
+            role: "auth_identity"
         };
-    } catch (err) {
+    } catch (_err) {
         return {
             connected: false,
-            error: err.message
+            error: "Supabase Auth connection check failed."
         };
     }
 }

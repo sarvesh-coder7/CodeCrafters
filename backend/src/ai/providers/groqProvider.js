@@ -14,18 +14,35 @@ function parseDurationMs(headerValue) {
     return Math.ceil(totalMs);
 }
 
-async function generateWithGroq({ systemPrompt, userPrompt, images = [] }) {
+function supportsVision() {
+    if (process.env.GROQ_SUPPORTS_VISION === "true") return true;
+    if (process.env.GROQ_SUPPORTS_VISION === "false") return false;
+    return /scout|maverick|vision|llava/i.test(String(env.ai.groq.model || ""));
+}
+
+function getCapabilities() {
+    return {
+        text: true,
+        vision: supportsVision(),
+        model: env.ai.groq.model || null
+    };
+}
+
+async function generateWithGroq({ systemPrompt, userPrompt, images = [], timeoutMs }) {
     const { apiKey, baseUrl, model } = env.ai.groq;
 
     if (!apiKey) {
         throw new Error("Groq API configuration incomplete (missing: GROQ_API_KEY).");
     }
 
+    if (images.length > 0 && !supportsVision()) {
+        throw new Error(`Groq model "${model}" does not support image inputs.`);
+    }
+
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 
-    // Use plain text when no images are attached (supported by all Groq text/reasoning models)
     let userMessageContent = userPrompt;
-    if (images.length > 0 && /scout|maverick|vision/i.test(model)) {
+    if (images.length > 0) {
         userMessageContent = [{ type: "text", text: userPrompt }];
         for (const img of images) {
             userMessageContent.push({
@@ -53,7 +70,7 @@ async function generateWithGroq({ systemPrompt, userPrompt, images = [] }) {
                 { role: "user", content: userMessageContent }
             ]
         }),
-        signal: AbortSignal.timeout(env.ai.timeoutMs)
+        signal: AbortSignal.timeout(timeoutMs || env.ai.timeoutMs)
     });
 
     if (!response.ok) {
@@ -95,5 +112,7 @@ function isConfigured() {
 module.exports = {
     name: "groq",
     isConfigured,
+    supportsVision,
+    getCapabilities,
     generate: generateWithGroq
 };

@@ -1,7 +1,16 @@
 node_modules/
 .env
+.env.*
+!.env.example
 uploads/
 data/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+logs/
 *.log
+npm-debug.log*

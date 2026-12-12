@@ -2,6 +2,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const authController = require("../controllers/auth.controller");
 const { authenticate } = require("../middleware/auth.middleware");
+const { demoLoginLimiter } = require("../middleware/rateLimiters");
 
 const router = express.Router();
 
@@ -34,6 +35,10 @@ router.post("/resend-registration-otp", otpLimiter, authController.resendRegistr
 router.post("/login", authLimiter, authController.login);
 router.post("/verify-login-otp", otpLimiter, authController.verifyLoginOtp);
 router.post("/resend-login-otp", otpLimiter, authController.resendLoginOtp);
+
+router.get("/demo-config", authLimiter, authController.getDemoConfig);
+router.post("/demo-login", demoLoginLimiter, authController.demoLogin);
+router.post("/demo-reset", authenticate, authLimiter, authController.resetDemoWorkspace);
 
 router.get("/me", authenticate, authController.me);
 router.post("/logout", authController.logout);

@@ -1,13 +1,23 @@
+const fs = require("fs");
 const crypto = require("crypto");
 const { z } = require("zod");
 const env = require("../config/env");
 const { cleanupUploadedFiles } = require("../middleware/upload.middleware");
-const { validateUploadedFile } = require("../utils/fileValidation");
+const { validateUploadedFile, sanitizeFilename } = require("../utils/fileValidation");
 const { processDocument } = require("../services/documentProcessor");
 const { processImage } = require("../services/imageProcessor");
 const { analyzeRequirements } = require("../services/requirementAnalyzer");
-const { saveAnalysis } = require("../services/developerBriefService");
+const db = require("../config/database");
+const {
+    saveAnalysis,
+    saveAnalysisWithChatExchange,
+    linkAnalysisToConversation,
+    getLatestAnalysisByConversation
+} = require("../services/developerBriefService");
+const { mergeChecklistOnReanalysis, calculateChecklistProgress } = require("../utils/checklistUtils");
+const { buildCanonicalReport } = require("../utils/briefFormatter");
 const chatService = require("../services/chatService");
+const idempotencyService = require("../services/idempotencyService");
 const logger = require("../utils/logger");
 
 const uuidSchema = z.string().trim().uuid();
@@ -29,6 +39,17 @@ function buildConversationContext(existingMessages, latestMessage) {
 
 async function analyse(req, res, next) {
     const files = req.files || [];
+    if (req.telemetry) {
+        req.telemetry.operation = "analyse";
+    }
+    const requestAbort = new AbortController();
+    const abortListener = () => {
+        if (!res.writableEnded) {
+            requestAbort.abort();
+        }
+    };
+    req.on("aborted", abortListener);
+    res.on("close", abortListener);
     try {
         const conversation = typeof req.body.conversation === "string" ? req.body.conversation.trim() : "";
         const rawConversationId = typeof req.body.conversationId === "string" ? req.body.conversationId.trim() : "";
@@ -45,9 +66,10 @@ async function analyse(req, res, next) {
                 });
             }
             conversationId = parsedId.data;
-            if (req.accessToken) {
+            if (req.user?.id) {
                 const existing = await chatService.getConversationWithMessages({
                     accessToken: req.accessToken,
+                    userId: req.user.id,
                     conversationId
                 });
                 if (!existing) {
@@ -75,102 +97,357 @@ async function analyse(req, res, next) {
             });
         }
 
-        const documents = [];
-        const images = [];
+        const rawIdempotencyKey =
+            req.get("x-idempotency-key") ||
+            req.get("idempotency-key") ||
+            (typeof req.body.idempotencyKey === "string" ? req.body.idempotencyKey : "");
+        const idempotencyKey = idempotencyService.normalizeIdempotencyKey(rawIdempotencyKey);
+
+        const validatedFiles = [];
         const attachmentNames = [];
+        const attachmentWarnings = [];
+        const seenFileHashes = new Set();
 
         for (const file of files) {
-            const check = validateUploadedFile(file.path, file.mimetype, file.originalname);
+            const safeName = sanitizeFilename(file.originalname);
+            if (!file.size) {
+                return res.status(400).json({
+                    success: false,
+                    error: `Rejected file "${safeName}": File is empty.`
+                });
+            }
+
+            const check = validateUploadedFile(file.path, file.mimetype, safeName);
             if (!check.valid) {
                 return res.status(400).json({
                     success: false,
-                    error: `Rejected file "${file.originalname}": ${check.reason}`
+                    error: `Rejected file "${safeName}": ${check.reason}`
                 });
             }
 
-            attachmentNames.push(file.originalname);
-
-            if (check.kind === "document") {
-                const docResult = await processDocument(file.path, file.originalname, check.format);
-                documents.push(docResult);
-            } else if (check.kind === "image") {
-                const imgResult = await processImage(file.path, file.originalname, check.mime);
-                images.push(imgResult);
+            const fileHash = crypto
+                .createHash("sha256")
+                .update(fs.readFileSync(file.path))
+                .digest("hex");
+            if (seenFileHashes.has(fileHash)) {
+                attachmentWarnings.push(`Skipped duplicate attachment "${safeName}" (identical content already attached).`);
+                continue;
             }
+            seenFileHashes.add(fileHash);
+
+            attachmentNames.push(safeName);
+            validatedFiles.push({ file, safeName, check });
         }
 
-        const combinedConversation = buildConversationContext(existingMessages, conversation);
-        const dedupeKey = crypto
-            .createHash("sha256")
-            .update(`${req.user.id}:${conversationId || "new"}:${conversation}:${attachmentNames.join(",")}`)
-            .digest("hex");
-
-        if (inFlightRequests.has(dedupeKey)) {
-            return res.status(409).json({
-                success: false,
-                error: "An analysis for this exact request is already in progress. Please wait a moment."
+        let idempotencyStarted = false;
+        if (idempotencyKey) {
+            const requestFingerprint = idempotencyService.computeRequestFingerprint({
+                userId: req.user.id,
+                conversationId,
+                conversation,
+                fileHashes: Array.from(seenFileHashes)
             });
+
+            const idemState = await idempotencyService.beginRequest({
+                accessToken: req.accessToken,
+                userId: req.user.id,
+                idempotencyKey,
+                requestFingerprint
+            });
+
+            if (idemState.action === "replay") {
+                if (req.telemetry) {
+                    req.telemetry.outcome = "idempotent_replay";
+                    req.telemetry.provider = idemState.response?.providerUsed;
+                }
+                return res.status(200).json({
+                    ...idemState.response,
+                    ...(req.requestId ? { requestId: req.requestId } : {}),
+                    idempotentReplay: true
+                });
+            }
+
+            if (idemState.action === "in_progress") {
+                return res.status(409).json({
+                    success: false,
+                    code: "ANALYSIS_IN_PROGRESS",
+                    error: "An analysis for this request is already in progress. Please wait a moment."
+                });
+            }
+
+            idempotencyStarted = true;
         }
 
-        let providerUsed;
-        let analysis;
-        const analysisPromise = analyzeRequirements({
-            conversation: combinedConversation,
-            documents,
-            images
-        });
-        inFlightRequests.set(dedupeKey, analysisPromise);
+        const wantsStream = String(req.get("accept") || "").includes("application/x-ndjson") || req.query.stream === "1";
+        let streamActive = false;
+        const emitStage = (stage, label) => {
+            if (!streamActive || res.writableEnded) return;
+            try {
+                res.write(`${JSON.stringify({ type: "stage", stage, label })}\n`);
+            } catch (_err) {}
+        };
+
+        if (wantsStream) {
+            res.status(200);
+            res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+            res.setHeader("Cache-Control", "no-cache, no-transform");
+            res.setHeader("X-Accel-Buffering", "no");
+            streamActive = true;
+            emitStage("uploading", validatedFiles.length ? `Uploaded and validated ${validatedFiles.length} attachment(s).` : "Validated client notes.");
+        }
 
         try {
-            const result = await analysisPromise;
-            providerUsed = result.providerUsed;
-            analysis = result.analysis;
-        } finally {
-            inFlightRequests.delete(dedupeKey);
-        }
+            const documents = [];
+            const images = [];
 
-        const analysisId = saveAnalysis({
-            userId: req.user.id,
-            conversation,
-            attachmentNames,
-            analysis,
-            providerUsed
-        });
+            if (validatedFiles.length > 0) {
+                emitStage("extracting", `Extracting content from ${validatedFiles.length} attachment(s)...`);
+            }
 
-        let savedConversation = null;
-        if (req.accessToken) {
+            for (const { file, safeName, check } of validatedFiles) {
+                if (check.kind === "document") {
+                    const docResult = await processDocument(file.path, safeName, check.format);
+                    if (Array.isArray(docResult.warnings) && docResult.warnings.length > 0) {
+                        attachmentWarnings.push(...docResult.warnings);
+                    }
+                    documents.push(docResult);
+                } else if (check.kind === "image") {
+                    const imgResult = await processImage(file.path, safeName, check.mime);
+                    if (Array.isArray(imgResult.warnings) && imgResult.warnings.length > 0) {
+                        attachmentWarnings.push(...imgResult.warnings);
+                    }
+                    images.push(imgResult);
+                }
+            }
+
+            const combinedConversation = buildConversationContext(existingMessages, conversation);
+            const dedupeKey = crypto
+                .createHash("sha256")
+                .update(`${req.user.id}:${conversationId || "new"}:${conversation}:${attachmentNames.join(",")}`)
+                .digest("hex");
+
+            if (!idempotencyKey && inFlightRequests.has(dedupeKey)) {
+                const conflictErr = new Error("An analysis for this exact request is already in progress. Please wait a moment.");
+                conflictErr.statusCode = 409;
+                conflictErr.code = "ANALYSIS_IN_PROGRESS";
+                throw conflictErr;
+            }
+
+            let providerUsed;
+            let primaryProvider;
+            let usedFallback = false;
+            let fallbackNotice = "";
+            let analysis;
+            const analysisPromise = analyzeRequirements({
+                conversation: combinedConversation,
+                documents,
+                images
+            }, {
+                onProgress: emitStage,
+                signal: requestAbort.signal
+            });
+            inFlightRequests.set(dedupeKey, analysisPromise);
+
             try {
-                const chatResult = await chatService.saveChatExchange({
+                const result = await analysisPromise;
+                providerUsed = result.providerUsed;
+                primaryProvider = result.primaryProvider;
+                usedFallback = Boolean(result.usedFallback);
+                fallbackNotice = result.fallbackNotice || "";
+                analysis = result.analysis;
+            } finally {
+                inFlightRequests.delete(dedupeKey);
+            }
+
+            if (conversationId) {
+                let priorChecklist = null;
+                for (let i = existingMessages.length - 1; i >= 0; i -= 1) {
+                    const m = existingMessages[i];
+                    if (m?.role !== "assistant") continue;
+                    try {
+                        const parsedMsg = typeof m.content === "string" ? JSON.parse(m.content) : m.content;
+                        if (parsedMsg && Array.isArray(parsedMsg.checklist)) {
+                            priorChecklist = parsedMsg.checklist;
+                            break;
+                        }
+                    } catch (_err) {}
+                }
+                if (!priorChecklist) {
+                    const prevSaved = await getLatestAnalysisByConversation({
+                        accessToken: req.accessToken,
+                        userId: req.user.id,
+                        conversationId
+                    }).catch(() => null);
+                    if (prevSaved?.analysis && Array.isArray(prevSaved.analysis.checklist)) {
+                        priorChecklist = prevSaved.analysis.checklist;
+                    }
+                }
+                if (Array.isArray(priorChecklist) && priorChecklist.length > 0) {
+                    const mergedChecklist = mergeChecklistOnReanalysis(priorChecklist, analysis.checklist);
+                    analysis = {
+                        ...analysis,
+                        checklist: mergedChecklist,
+                        checklistProgress: calculateChecklistProgress(mergedChecklist)
+                    };
+                    analysis.report = buildCanonicalReport(analysis);
+                }
+            }
+
+            const originalSnapshot = {
+                projectTitle: analysis.projectTitle,
+                brief: JSON.parse(JSON.stringify(analysis.brief || {})),
+                confirmed: JSON.parse(JSON.stringify(analysis.confirmed || [])),
+                unclear: [...(analysis.unclear || [])],
+                missing: [...(analysis.missing || [])],
+                questions: [...(analysis.questions || [])]
+            };
+
+            const persistedAnalysis = {
+                ...analysis,
+                originalSnapshot,
+                providerUsed,
+                primaryProvider,
+                usedFallback,
+                ...(fallbackNotice ? { fallbackNotice } : {})
+            };
+
+            emitStage("saving", "Saving project brief and conversation history...");
+
+            let analysisId;
+            let savedConversation = null;
+
+            if (db.getDatabaseMode() === "mysql") {
+                const txResult = await saveAnalysisWithChatExchange({
+                    userId: req.user.id,
+                    conversationId,
+                    conversation,
+                    attachmentNames,
+                    analysis: persistedAnalysis,
+                    providerUsed,
+                    primaryProvider,
+                    usedFallback,
+                    fallbackNotice
+                });
+                analysisId = txResult.analysisId;
+                savedConversation = txResult.conversation;
+            } else {
+                analysisId = await saveAnalysis({
                     accessToken: req.accessToken,
                     userId: req.user.id,
                     conversationId,
-                    titleSeed: analysis.projectTitle || conversation,
+                    conversation,
                     attachmentNames,
-                    userMessageText: conversation,
-                    assistantPayload: {
-                        analysisId,
-                        providerUsed,
-                        ...analysis
-                    }
+                    analysis: persistedAnalysis,
+                    providerUsed
                 });
-                savedConversation = chatResult.conversation;
-            } catch (chatErr) {
-                logger.error("[analysis] Failed to save chat history to Supabase", chatErr.message);
-                throw chatErr;
-            }
-        }
 
-        return res.json({
-            success: true,
-            analysisId,
-            providerUsed,
-            conversationId: savedConversation ? savedConversation.id : conversationId,
-            conversationTitle: savedConversation ? savedConversation.title : null,
-            ...analysis
-        });
+                if (req.accessToken || req.user?.id) {
+                    try {
+                        const chatResult = await chatService.saveChatExchange({
+                            accessToken: req.accessToken,
+                            userId: req.user.id,
+                            conversationId,
+                            titleSeed: analysis.projectTitle || conversation,
+                            attachmentNames,
+                            analysisId,
+                            userMessageText: conversation,
+                            assistantPayload: {
+                                analysisId,
+                                providerUsed,
+                                primaryProvider,
+                                usedFallback,
+                                fallbackNotice,
+                                originalSnapshot,
+                                ...analysis
+                            }
+                        });
+                        savedConversation = chatResult.conversation;
+                        if (savedConversation && savedConversation.id && savedConversation.id !== conversationId) {
+                            await linkAnalysisToConversation({
+                                accessToken: req.accessToken,
+                                userId: req.user.id,
+                                analysisId,
+                                conversationId: savedConversation.id
+                            }).catch((linkErr) => {
+                                logger.warn("[analysis] Failed to link analysis to conversation", linkErr.message);
+                            });
+                        }
+                    } catch (chatErr) {
+                        logger.error("[analysis] Failed to save chat history", chatErr.message);
+                        throw chatErr;
+                    }
+                }
+            }
+
+            const responsePayload = {
+                success: true,
+                ...(req.requestId ? { requestId: req.requestId } : {}),
+                analysisId,
+                providerUsed,
+                primaryProvider,
+                usedFallback,
+                ...(fallbackNotice ? { fallbackNotice } : {}),
+                ...(attachmentWarnings.length ? { attachmentWarnings } : {}),
+                conversationId: savedConversation ? savedConversation.id : conversationId,
+                conversationTitle: savedConversation ? savedConversation.title : null,
+                originalSnapshot,
+                ...analysis
+            };
+
+            if (req.telemetry) {
+                req.telemetry.outcome = "success";
+                req.telemetry.provider = providerUsed;
+                req.telemetry.usedFallback = usedFallback;
+            }
+
+            if (idempotencyStarted) {
+                await idempotencyService.completeRequest({
+                    accessToken: req.accessToken,
+                    userId: req.user.id,
+                    idempotencyKey,
+                    responsePayload
+                }).catch((idemErr) => {
+                    logger.warn("[analysis] Failed to store idempotency completion", idemErr.message);
+                });
+            }
+
+            if (streamActive) {
+                res.write(`${JSON.stringify({ type: "result", data: responsePayload })}\n`);
+                return res.end();
+            }
+
+            return res.json(responsePayload);
+        } catch (err) {
+            if (idempotencyStarted) {
+                await idempotencyService.abortRequest({
+                    accessToken: req.accessToken,
+                    userId: req.user.id,
+                    idempotencyKey
+                }).catch(() => {});
+            }
+            if (req.telemetry && err?.code) {
+                req.telemetry.errorCode = String(err.code);
+            }
+            if (streamActive) {
+                const status = err?.statusCode || 500;
+                const safeMsg = logger.redactString(
+                    status >= 500 && !err?.statusCode
+                        ? "An internal server error occurred while analysing requirements. Please try again."
+                        : (err?.message || "Analysis failed.")
+                );
+                if (!res.writableEnded) {
+                    res.write(`${JSON.stringify({ type: "error", status, ...(req.requestId ? { requestId: req.requestId } : {}), ...(err?.code ? { code: String(err.code) } : {}), error: safeMsg })}\n`);
+                    return res.end();
+                }
+                return undefined;
+            }
+            throw err;
+        }
     } catch (err) {
         next(err);
     } finally {
+        req.off?.("aborted", abortListener);
+        res.off?.("close", abortListener);
         cleanupUploadedFiles(files);
     }
 }

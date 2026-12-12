@@ -1,7 +1,10 @@
 const { z } = require("zod");
 const { supabaseAdmin } = require("../config/supabase");
 const { sendSuccess, sendError } = require("../utils/response");
-const { COOKIE_NAME } = require("../middleware/auth.middleware");
+const { clearSessionCookies, isTrustedDemoAccount } = require("../middleware/auth.middleware");
+const { deleteAllUserRecords } = require("../services/developerBriefService");
+const profileService = require("../services/profileService");
+const logger = require("../utils/logger");
 
 const updateProfileSchema = z.object({
     full_name: z.string().trim().min(1, "Full name cannot be empty.").max(80).optional(),
@@ -24,35 +27,44 @@ const updateProfileSchema = z.object({
 
 async function getMyProfile(req, res, next) {
     try {
-        const { data: profile, error } = await supabaseAdmin
-            .from("profiles")
-            .select("id, full_name, phone, created_at, updated_at")
-            .eq("id", req.user.id)
-            .maybeSingle();
+        let profile = await profileService.getProfileByUserId(req.user.id);
+        const meta = req.supabaseUser?.user_metadata || {};
 
-        if (error) {
-            return sendError(res, {
-                status: 500,
-                message: "Unable to load profile.",
-                code: "PROFILE_FETCH_FAILED"
+        if (!profile && (meta.full_name || meta.name || meta.phone || req.user.email)) {
+            profile = await profileService.upsertProfile({
+                id: req.user.id,
+                email: req.user.email || "",
+                full_name: meta.full_name || meta.name || "",
+                phone: meta.phone || "",
+                dob: meta.dob || "",
+                gender: meta.gender || "",
+                college: meta.college || "",
+                department: meta.department || "",
+                year: meta.year || "",
+                address: meta.address || "",
+                photo: meta.photo || ""
+            }).catch((err) => {
+                logger.warn("[profile] Auto-seed profile warning", err.message);
+                return null;
             });
         }
 
-        const meta = req.supabaseUser?.user_metadata || {};
+        const fullName = profile?.full_name || meta.full_name || meta.name || "";
         const userPayload = {
             id: req.user.id,
-            full_name: profile?.full_name || meta.full_name || "",
-            name: profile?.full_name || meta.full_name || "",
-            email: req.user.email,
-            phone: profile?.phone || meta.phone || "",
-            dob: meta.dob || "",
-            gender: meta.gender || "",
-            college: meta.college || "",
-            department: meta.department || "",
-            year: meta.year || "",
-            address: meta.address || "",
-            photo: meta.photo || "",
-            createdAt: profile?.created_at || req.supabaseUser?.created_at
+            full_name: fullName,
+            name: fullName,
+            email: profile?.email || req.user.email,
+            phone: profile ? profile.phone : (meta.phone || ""),
+            dob: profile ? profile.dob : (meta.dob || ""),
+            gender: profile ? profile.gender : (meta.gender || ""),
+            college: profile ? profile.college : (meta.college || ""),
+            department: profile ? profile.department : (meta.department || ""),
+            year: profile ? profile.year : (meta.year || ""),
+            address: profile ? profile.address : (meta.address || ""),
+            photo: profile ? profile.photo : (meta.photo || ""),
+            isDemo: Boolean(req.user.isDemo || isTrustedDemoAccount(req.supabaseUser)),
+            createdAt: profile?.createdAt || req.supabaseUser?.created_at
         };
 
         return sendSuccess(res, {
@@ -67,6 +79,14 @@ async function getMyProfile(req, res, next) {
 
 async function updateMyProfile(req, res, next) {
     try {
+        if (req.user?.isDemo || isTrustedDemoAccount(req.supabaseUser)) {
+            return sendError(res, {
+                status: 403,
+                message: "The Judge Demo account identity, password, and role cannot be modified.",
+                code: "DEMO_ACTION_FORBIDDEN"
+            });
+        }
+
         const parsed = updateProfileSchema.safeParse(req.body);
         if (!parsed.success) {
             return sendError(res, {
@@ -78,53 +98,61 @@ async function updateMyProfile(req, res, next) {
 
         const updates = parsed.data;
         const fullName = updates.full_name ?? updates.name;
+        const existingProfile = await profileService.getProfileByUserId(req.user.id).catch(() => null);
         const meta = { ...(req.supabaseUser?.user_metadata || {}) };
 
-        if (fullName !== undefined) meta.full_name = fullName;
-        if (updates.phone !== undefined) meta.phone = updates.phone;
-        if (updates.dob !== undefined) meta.dob = updates.dob;
-        if (updates.gender !== undefined) meta.gender = updates.gender;
-        if (updates.college !== undefined) meta.college = updates.college;
-        if (updates.department !== undefined) meta.department = updates.department;
-        if (updates.year !== undefined) meta.year = updates.year;
-        if (updates.address !== undefined) meta.address = updates.address;
-
-        const { data: updatedAuth, error: authErr } = await supabaseAdmin.auth.admin.updateUserById(req.user.id, {
-            user_metadata: meta
-        });
-
-        if (authErr) {
-            return sendError(res, {
-                status: 400,
-                message: authErr.message || "Failed to update profile.",
-                code: "PROFILE_UPDATE_FAILED"
-            });
-        }
-
-        const profileUpsert = {
+        const merged = {
             id: req.user.id,
-            full_name: meta.full_name || "",
-            phone: meta.phone || ""
+            email: req.user.email || existingProfile?.email || "",
+            full_name: fullName !== undefined ? fullName : (existingProfile?.full_name || meta.full_name || meta.name || ""),
+            phone: updates.phone !== undefined ? updates.phone : (existingProfile?.phone ?? meta.phone ?? ""),
+            dob: updates.dob !== undefined ? updates.dob : (existingProfile?.dob ?? meta.dob ?? ""),
+            gender: updates.gender !== undefined ? updates.gender : (existingProfile?.gender ?? meta.gender ?? ""),
+            college: updates.college !== undefined ? updates.college : (existingProfile?.college ?? meta.college ?? ""),
+            department: updates.department !== undefined ? updates.department : (existingProfile?.department ?? meta.department ?? ""),
+            year: updates.year !== undefined ? updates.year : (existingProfile?.year ?? meta.year ?? ""),
+            address: updates.address !== undefined ? updates.address : (existingProfile?.address ?? meta.address ?? ""),
+            photo: existingProfile?.photo ?? meta.photo ?? ""
         };
 
-        const { error: profileErr } = await supabaseAdmin.from("profiles").upsert(profileUpsert);
-        if (profileErr) {
-            console.warn("[supabase] Profile update warning:", profileErr.message);
+        const savedProfile = await profileService.upsertProfile(merged);
+
+        // Keep Supabase Auth identity metadata synced best-effort
+        meta.full_name = savedProfile.full_name;
+        meta.phone = savedProfile.phone;
+        meta.dob = savedProfile.dob;
+        meta.gender = savedProfile.gender;
+        meta.college = savedProfile.college;
+        meta.department = savedProfile.department;
+        meta.year = savedProfile.year;
+        meta.address = savedProfile.address;
+
+        let updatedAuthEmail = req.user.email;
+        if (typeof supabaseAdmin.auth?.admin?.updateUserById === "function") {
+            const { data: updatedAuth, error: authErr } = await supabaseAdmin.auth.admin.updateUserById(req.user.id, {
+                user_metadata: meta
+            });
+            if (authErr) {
+                logger.warn("[supabase-auth] Identity metadata sync warning", authErr.message);
+            } else if (updatedAuth?.user?.email) {
+                updatedAuthEmail = updatedAuth.user.email;
+            }
         }
 
         const userPayload = {
             id: req.user.id,
-            full_name: meta.full_name || "",
-            name: meta.full_name || "",
-            email: updatedAuth.user?.email || req.user.email,
-            phone: meta.phone || "",
-            dob: meta.dob || "",
-            gender: meta.gender || "",
-            college: meta.college || "",
-            department: meta.department || "",
-            year: meta.year || "",
-            address: meta.address || "",
-            photo: meta.photo || ""
+            full_name: savedProfile.full_name,
+            name: savedProfile.full_name,
+            email: updatedAuthEmail,
+            phone: savedProfile.phone,
+            dob: savedProfile.dob,
+            gender: savedProfile.gender,
+            college: savedProfile.college,
+            department: savedProfile.department,
+            year: savedProfile.year,
+            address: savedProfile.address,
+            photo: savedProfile.photo,
+            createdAt: savedProfile.createdAt
         };
 
         return sendSuccess(res, {
@@ -139,7 +167,15 @@ async function updateMyProfile(req, res, next) {
 
 async function deleteMyAccount(req, res, next) {
     try {
-        await supabaseAdmin.from("profiles").delete().eq("id", req.user.id);
+        if (req.user?.isDemo || isTrustedDemoAccount(req.supabaseUser)) {
+            return sendError(res, {
+                status: 403,
+                message: "The Judge Demo account cannot be deleted. Use \"Restore Sample Data\" to reset the demo workspace instead.",
+                code: "DEMO_ACTION_FORBIDDEN"
+            });
+        }
+
+        await deleteAllUserRecords(req.user.id);
         const { error } = await supabaseAdmin.auth.admin.deleteUser(req.user.id);
 
         if (error) {
@@ -150,7 +186,7 @@ async function deleteMyAccount(req, res, next) {
             });
         }
 
-        res.clearCookie(COOKIE_NAME, { path: "/" });
+        clearSessionCookies(req, res);
         return sendSuccess(res, {
             message: "Account deleted successfully."
         });

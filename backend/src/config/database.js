@@ -1,57 +1,121 @@
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
 const env = require("./env");
+const mysqlConfig = require("./mysql");
 
-let dbPath = path.isAbsolute(env.databaseUrl)
-    ? env.databaseUrl
-    : path.resolve(__dirname, "../../", env.databaseUrl);
+let sqliteInstance = null;
+let sqliteDbPath = null;
 
-if (process.env.VERCEL) {
-    dbPath = path.join(os.tmpdir(), "briefready.db");
+function isProductionRuntime() {
+    return env.nodeEnv === "production" || Boolean(process.env.VERCEL);
 }
 
-let dbDir = path.dirname(dbPath);
-try {
-    if (!fs.existsSync(dbDir)) {
-        fs.mkdirSync(dbDir, { recursive: true });
-    }
-} catch (_err) {
-    dbPath = path.join(os.tmpdir(), "briefready.db");
-    dbDir = path.dirname(dbPath);
-    if (!fs.existsSync(dbDir)) {
-        fs.mkdirSync(dbDir, { recursive: true });
-    }
+function hasMysqlConfig() {
+    return mysqlConfig.hasMysqlConfig();
 }
 
-const db = new DatabaseSync(dbPath);
+function hasSupabaseConfig() {
+    return Boolean(
+        env.supabase.url &&
+        env.supabase.publishableKey &&
+        env.supabase.secretKey
+    );
+}
 
-// Enable foreign keys and WAL mode for better concurrency
-db.exec("PRAGMA foreign_keys = ON;");
-db.exec("PRAGMA journal_mode = WAL;");
+function getDatabaseMode() {
+    const requested = String(process.env.DB_ADAPTER || "").trim().toLowerCase();
 
-function initDatabase() {
+    if (isProductionRuntime()) {
+        if (requested === "sqlite") {
+            const err = new Error("SQLite temporary storage cannot be used in production. Configure MYSQL_URL for persistent MySQL storage.");
+            err.statusCode = 503;
+            err.code = "SQLITE_DISALLOWED_IN_PRODUCTION";
+            throw err;
+        }
+        return hasMysqlConfig() ? "mysql" : "unconfigured";
+    }
+
+    if (env.nodeEnv === "test") {
+        if (requested === "mysql") {
+            return hasMysqlConfig() ? "mysql" : "unconfigured";
+        }
+        if (requested === "sqlite") {
+            return "sqlite";
+        }
+        return hasMysqlConfig() ? "mysql" : "sqlite";
+    }
+
+    if (requested === "sqlite") {
+        const err = new Error("SQLite temporary storage is restricted to automated test runs. Configure MYSQL_URL for MySQL storage.");
+        err.statusCode = 503;
+        err.code = "SQLITE_DISALLOWED_IN_PRODUCTION";
+        throw err;
+    }
+
+    return hasMysqlConfig() ? "mysql" : "unconfigured";
+}
+
+function createUnconfiguredDbError() {
+    const err = new Error("Persistent MySQL database configuration is missing. Set MYSQL_URL in backend environment variables.");
+    err.statusCode = 503;
+    err.code = "PERSISTENT_DB_UNCONFIGURED";
+    return err;
+}
+
+function requirePersistentDatabase() {
+    const mode = getDatabaseMode();
+    if (mode === "unconfigured") {
+        throw createUnconfiguredDbError();
+    }
+    return mode;
+}
+
+function initSqliteSchema(db) {
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec("PRAGMA journal_mode = WAL;");
     db.exec(`
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            full_name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            phone TEXT DEFAULT '',
-            dob TEXT DEFAULT '',
-            gender TEXT DEFAULT '',
-            college TEXT DEFAULT '',
-            department TEXT DEFAULT '',
-            year TEXT DEFAULT '',
+        CREATE TABLE IF NOT EXISTS profiles (
+            id TEXT PRIMARY KEY,
+            email TEXT NOT NULL DEFAULT '',
+            full_name TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            dob TEXT NOT NULL DEFAULT '',
+            gender TEXT NOT NULL DEFAULT '',
+            college TEXT NOT NULL DEFAULT '',
+            department TEXT NOT NULL DEFAULT '',
+            year_of_study TEXT NOT NULL DEFAULT '',
             address TEXT DEFAULT '',
             photo TEXT DEFAULT '',
-            password_hash TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_conversations (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT 'New Chat',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_conv_user ON chat_conversations(user_id, updated_at);
+
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            attachment_names TEXT DEFAULT '[]',
+            analysis_id TEXT DEFAULT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at);
 
         CREATE TABLE IF NOT EXISTS analyses (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id TEXT NOT NULL,
+            conversation_id TEXT DEFAULT '',
             project_title TEXT NOT NULL,
             conversation_preview TEXT DEFAULT '',
             attachment_names TEXT DEFAULT '[]',
@@ -59,8 +123,27 @@ function initDatabase() {
             provider_used TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
-
         CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
+
+        CREATE TABLE IF NOT EXISTS checklist_items (
+            id TEXT NOT NULL,
+            analysis_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'deliverable',
+            priority TEXT NOT NULL DEFAULT 'medium',
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_requirement_id TEXT DEFAULT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            is_manual INTEGER NOT NULL DEFAULT 0,
+            is_new INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (analysis_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_checklist_user ON checklist_items(user_id);
 
         CREATE TABLE IF NOT EXISTS otp_challenges (
             id TEXT PRIMARY KEY,
@@ -78,35 +161,87 @@ function initDatabase() {
             consumed_at INTEGER DEFAULT NULL,
             created_at INTEGER NOT NULL
         );
-
         CREATE INDEX IF NOT EXISTS idx_otp_email_purpose ON otp_challenges(email, purpose);
+
+        CREATE TABLE IF NOT EXISTS analysis_idempotency (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            request_fingerprint TEXT NOT NULL,
+            status TEXT NOT NULL,
+            response_json TEXT DEFAULT NULL,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(user_id, idempotency_key)
+        );
     `);
 
-    // Migrate legacy analyses table if it still enforces a foreign key to local users(id)
-    const tableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'analyses'").get();
-    if (tableInfo && tableInfo.sql && tableInfo.sql.includes("FOREIGN KEY")) {
-        db.exec(`
-            PRAGMA foreign_keys = OFF;
-            CREATE TABLE analyses_migrated (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                project_title TEXT NOT NULL,
-                conversation_preview TEXT DEFAULT '',
-                attachment_names TEXT DEFAULT '[]',
-                result_json TEXT NOT NULL,
-                provider_used TEXT DEFAULT '',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            );
-            INSERT INTO analyses_migrated (id, user_id, project_title, conversation_preview, attachment_names, result_json, provider_used, created_at)
-            SELECT id, CAST(user_id AS TEXT), project_title, conversation_preview, attachment_names, result_json, provider_used, created_at FROM analyses;
-            DROP TABLE analyses;
-            ALTER TABLE analyses_migrated RENAME TO analyses;
-            CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
-            PRAGMA foreign_keys = ON;
-        `);
+    const cols = db.prepare("PRAGMA table_info(analyses)").all();
+    if (Array.isArray(cols) && !cols.some((c) => c.name === "conversation_id")) {
+        db.exec("ALTER TABLE analyses ADD COLUMN conversation_id TEXT DEFAULT '';");
     }
 }
 
-initDatabase();
+function getSqliteDb() {
+    if (isProductionRuntime() || env.nodeEnv !== "test") {
+        const err = new Error("SQLite temporary storage is disabled outside automated test mode.");
+        err.statusCode = 503;
+        err.code = "SQLITE_DISALLOWED_IN_PRODUCTION";
+        throw err;
+    }
 
-module.exports = db;
+    const resolvedPath = (() => {
+        const raw = process.env.DATABASE_URL || env.databaseUrl;
+        return path.isAbsolute(raw) ? raw : path.resolve(__dirname, "../../", raw);
+    })();
+
+    if (sqliteInstance && sqliteDbPath === resolvedPath) {
+        return sqliteInstance;
+    }
+
+    const dbDir = path.dirname(resolvedPath);
+    if (!fs.existsSync(dbDir)) {
+        fs.mkdirSync(dbDir, { recursive: true });
+    }
+
+    sqliteInstance = new DatabaseSync(resolvedPath);
+    sqliteDbPath = resolvedPath;
+    initSqliteSchema(sqliteInstance);
+    return sqliteInstance;
+}
+
+if (getDatabaseMode() === "sqlite") {
+    getSqliteDb();
+}
+
+module.exports = {
+    isProductionRuntime,
+    hasMysqlConfig,
+    hasSupabaseConfig,
+    getDatabaseMode,
+    requirePersistentDatabase,
+    createUnconfiguredDbError,
+    classifyMysqlError: mysqlConfig.classifyMysqlError,
+    query: mysqlConfig.query,
+    withTransaction: mysqlConfig.withTransaction,
+    getMysqlPool: mysqlConfig.getPool,
+    closeMysqlPool: mysqlConfig.closePool,
+    checkMysqlHealth: mysqlConfig.checkMysqlHealth,
+    parseJsonColumn: mysqlConfig.parseJsonColumn,
+    getSqliteDb,
+    prepare(sql) {
+        return getSqliteDb().prepare(sql);
+    },
+    exec(sql) {
+        return getSqliteDb().exec(sql);
+    },
+    close() {
+        if (sqliteInstance) {
+            sqliteInstance.close();
+            sqliteInstance = null;
+            sqliteDbPath = null;
+        }
+        return mysqlConfig.closePool();
+    }
+};

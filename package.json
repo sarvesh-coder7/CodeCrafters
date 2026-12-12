@@ -1,5 +1,5 @@
 {
-  "name": "devflow",
+  "name": "briefready",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -10,24 +10,20 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "npm --prefix backend test",
-    "lint": "node --check frontend/js/script.js && node --check backend/src/server.js && node --check backend/src/app.js",
+    "test:mysql": "npm --prefix backend run test:mysql",
+    "test:auth": "npm --prefix backend run test:auth",
+    "migrate": "npm --prefix backend run migrate",
+    "provision:demo": "npm --prefix backend run provision:demo",
+    "smoke:browser": "node scripts/browser-smoke.mjs",
+    "smoke:demo": "node scripts/demo-browser-smoke.mjs",
+    "lint": "node --check frontend/js/script.js && node --check frontend/js/services/brief-report-export.js && node --check backend/src/server.js && node --check backend/src/app.js",
     "start": "npm --prefix backend start"
   },
   "dependencies": {
-    "axios": "^1.21.1",
     "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9",
-    "lucide-react": "^1.82.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "jspdf-autotable": "^5.0.9"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
-    "typescript": "~7.0.2",
     "vite": "^8.4.0"
   }
 }

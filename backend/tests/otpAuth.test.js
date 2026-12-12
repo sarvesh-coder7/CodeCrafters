@@ -150,8 +150,8 @@ test("buildOtpEmail renders registration, login, and resend subjects with cream/
     assert.equal(resendMail.subject, "Your New BriefReady Verification Code");
 });
 
-test("otpService hashes OTP, enforces 5 attempts, expiry, cooldown, and single-use", () => {
-    const ch = otpService.createChallenge({
+test("otpService hashes OTP, enforces 5 attempts, expiry, cooldown, and single-use", async () => {
+    const ch = await otpService.createChallenge({
         userId: "u-sec",
         email: "sec@example.com",
         purpose: "registration"
@@ -163,27 +163,27 @@ test("otpService hashes OTP, enforces 5 attempts, expiry, cooldown, and single-u
     assert.notEqual(row.otp_hash, ch.otp);
 
     // Resend within 60s cooldown rejected with 429
-    assert.throws(
+    await assert.rejects(
         () => otpService.resendChallenge({ challengeId: ch.challengeId, email: "sec@example.com", purpose: "registration" }),
         (err) => err.statusCode === 429
     );
 
     // 5 wrong attempts lock out the OTP
     for (let i = 0; i < 4; i++) {
-        assert.throws(
+        await assert.rejects(
             () => otpService.verifyChallenge({ challengeId: ch.challengeId, email: "sec@example.com", purpose: "registration", otp: "000000" }),
             (err) => err.statusCode === 400
         );
     }
-    assert.throws(
+    await assert.rejects(
         () => otpService.verifyChallenge({ challengeId: ch.challengeId, email: "sec@example.com", purpose: "registration", otp: "000000" }),
         (err) => err.statusCode === 429
     );
 
     // Expired OTP rejected
-    const ch2 = otpService.createChallenge({ userId: "u-sec", email: "exp@example.com", purpose: "login", sealedSession: otpService.sealSessionToken("secret-tok") });
+    const ch2 = await otpService.createChallenge({ userId: "u-sec", email: "exp@example.com", purpose: "login", sealedSession: otpService.sealSessionToken("secret-tok") });
     db.prepare("UPDATE otp_challenges SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, ch2.challengeId);
-    assert.throws(
+    await assert.rejects(
         () => otpService.verifyChallenge({ challengeId: ch2.challengeId, email: "exp@example.com", purpose: "login", otp: ch2.otp }),
         (err) => err.statusCode === 400 && /expired/i.test(err.message)
     );
@@ -233,9 +233,10 @@ test("Complete Registration + Login OTP flow via HTTP routes", async () => {
     assert.equal(okVerify.status, 200);
     const regCookie = okVerify.headers.get("set-cookie");
     assert.ok(regCookie && regCookie.includes("briefready_token="));
+    assert.match(regCookie, /HttpOnly/i);
     const okVerifyData = await okVerify.json();
     assert.equal(okVerifyData.message, "Your account has been created successfully!");
-    assert.ok(okVerifyData.data.accessToken);
+    assert.equal(okVerifyData.data.accessToken, undefined);
 
     // Verify immediate dashboard access via /api/auth/me using registration session cookie
     const regMeRes = await fetch(`${baseUrl}/api/auth/me`, {
@@ -319,8 +320,9 @@ test("Complete Registration + Login OTP flow via HTTP routes", async () => {
     assert.equal(loginStep2.status, 200);
     const setCookie = loginStep2.headers.get("set-cookie");
     assert.ok(setCookie && setCookie.includes("briefready_token="));
+    assert.match(setCookie, /HttpOnly/i);
     const loginStep2Data = await loginStep2.json();
-    assert.ok(loginStep2Data.data.accessToken);
+    assert.equal(loginStep2Data.data.accessToken, undefined);
 
     // 11. /api/auth/me works with verified session cookie
     const meRes = await fetch(`${baseUrl}/api/auth/me`, {

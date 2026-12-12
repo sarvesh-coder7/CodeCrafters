@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -9,67 +8,66 @@
 </head>
 <body>
 
-<div class="background"></div>
-<div class="overlay"></div>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
+<div class="background" aria-hidden="true"></div>
+<div class="overlay" aria-hidden="true"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
     <a href="index.html" class="logo">
-        <span class="logo-icon">B</span>
+        <span class="logo-icon" aria-hidden="true">B</span>
         <span>BriefReady</span>
     </a>
 
     <div class="nav-links" id="navLinks">
         <a href="index.html">Home</a>
-        <a href="about.html">About</a>
+        <a href="about.html" class="active" aria-current="page">About</a>
         <a href="analysepage.html">Analyse</a>
         <a href="history.html">History</a>
         <a href="profile.html">Profile</a>
     </div>
 
     <div class="nav-user" id="navUser">
-        <a href="login.html" class="nav-login-button">LOGIN</a>
+        <a href="login.html" class="nav-login-button">Login</a>
     </div>
 
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
 </nav>
 
-<main class="page-container">
+<main class="page-container" id="mainContent">
     <section class="page-heading">
-        <p class="eyebrow">ABOUT US</p>
-        <h1>About BriefReady</h1>
-        <p>Turning conversations into clear, organized project briefs.</p>
+        <p class="eyebrow">ABOUT BRIEFREADY</p>
+        <h1>Clarity Before Development Starts</h1>
+        <p>Turning messy client conversations and supporting files into clear, evidence-backed requirement reviews.</p>
     </section>
 
-    <section class="info-grid">
+    <section class="info-grid" aria-label="About BriefReady">
         <article class="glass-card">
             <h2>Who We Are</h2>
             <p>
-                We are Team MONARCH'S, creating a smart workspace that
-                helps users organize project conversations and requirements.
+                We are Team MONARCH'S, building a practical workspace that helps product teams and developers align with clients using real source evidence.
             </p>
         </article>
 
         <article class="glass-card">
             <h2>Our Mission</h2>
             <p>
-                Our mission is to make project requirements easier to
-                understand, organize, and communicate.
+                Eliminate costly misunderstandings early by distinguishing verified client requirements from assumptions and open questions.
             </p>
         </article>
 
         <article class="glass-card">
-            <h2>What We Do</h2>
+            <h2>How BriefReady Works</h2>
             <p>
-                BriefReady provides a workspace to enter conversations
-                and attach supporting files for structured analysis.
+                Paste client conversations or attach PDF, DOCX, TXT, or image files. BriefReady extracts the brief, confirmed quotes, unclear items, missing details, checklist, and client questions.
             </p>
         </article>
     </section>
 
     <section class="glass-card team-card">
-        <p class="eyebrow">OUR TEAM</p>
-        <h2>MONARCH'S</h2>
-        <a href="analysepage.html" class="main-btn">TRY BRIEFREADY</a>
+        <p class="eyebrow">TEAM MONARCH'S</p>
+        <h2>Ready To Try BriefReady?</h2>
+        <p>Open the analysis workspace to load an example client conversation or analyse your own project notes.</p>
+        <a href="analysepage.html" class="main-btn">Open Analyse Workspace</a>
     </section>
 </main>
 
