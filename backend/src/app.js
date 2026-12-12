@@ -7,10 +7,12 @@ const morgan = require("morgan");
 const cookieParser = require("cookie-parser");
 
 const env = require("./config/env");
-require("./config/database");
+const db = require("./config/database");
 const { checkSupabaseHealth } = require("./config/supabase");
 const { getAiHealth } = require("./ai/providerManager");
-const { verifySmtpConnection } = require("./services/emailService");
+const { isSmtpConfigured, verifySmtpConnection } = require("./services/emailService");
+const { csrfProtection } = require("./middleware/csrf.middleware");
+const { apiLimiter } = require("./middleware/rateLimiters");
 
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
@@ -28,7 +30,21 @@ app.set("trust proxy", 1);
 
 app.use(
     helmet({
-        contentSecurityPolicy: false
+        contentSecurityPolicy: {
+            directives: {
+                defaultSrc: ["'self'"],
+                scriptSrc: ["'self'"],
+                styleSrc: ["'self'", "'unsafe-inline'"],
+                imgSrc: ["'self'", "data:", "blob:"],
+                connectSrc: ["'self'", ...(Array.isArray(env.corsOrigin) ? env.corsOrigin : [env.corsOrigin])],
+                fontSrc: ["'self'", "data:"],
+                objectSrc: ["'none'"],
+                frameAncestors: ["'none'"],
+                baseUri: ["'self'"],
+                formAction: ["'self'"],
+                upgradeInsecureRequests: env.nodeEnv === "production" ? [] : null
+            }
+        }
     })
 );
 
@@ -47,17 +63,103 @@ app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 app.use(cookieParser());
 
-// Health check with live Supabase and SMTP diagnostics
-app.get("/api/health", async (_req, res) => {
-    const [supabaseStatus, smtpStatus] = await Promise.all([
-        checkSupabaseHealth(),
-        verifySmtpConnection()
-    ]);
+app.use("/api", apiLimiter);
+app.use("/api", csrfProtection);
+
+// Fast liveness probe (no external DB or SMTP dependencies)
+app.get("/api/health/live", (_req, res) => {
+    res.json({
+        success: true,
+        status: "live",
+        timestamp: new Date().toISOString()
+    });
+});
+
+// Database readiness probe (does not block on SMTP)
+app.get("/api/health/ready", async (_req, res) => {
+    let dbMode;
+    try {
+        dbMode = db.getDatabaseMode();
+    } catch (err) {
+        return res.status(503).json({
+            success: false,
+            status: "not_ready",
+            database: {
+                mode: "invalid",
+                connected: false,
+                error: err.message
+            },
+            timestamp: new Date().toISOString()
+        });
+    }
+
+    if (dbMode === "sqlite") {
+        return res.json({
+            success: true,
+            status: "ready",
+            database: {
+                mode: "sqlite",
+                connected: true
+            },
+            timestamp: new Date().toISOString()
+        });
+    }
+
+    if (dbMode === "unconfigured") {
+        return res.status(503).json({
+            success: false,
+            status: "not_ready",
+            database: {
+                mode: "unconfigured",
+                connected: false,
+                error: "MYSQL_URL is not configured."
+            },
+            timestamp: new Date().toISOString()
+        });
+    }
+
+    const mysqlStatus = await db.checkMysqlHealth();
+    const isReady = Boolean(mysqlStatus.connected && mysqlStatus.schemaReady !== false);
+    return res.status(isReady ? 200 : 503).json({
+        success: isReady,
+        status: isReady ? "ready" : "not_ready",
+        database: {
+            mode: "mysql",
+            ...mysqlStatus
+        },
+        timestamp: new Date().toISOString()
+    });
+});
+
+// Overall health overview (non-blocking by default; pass ?deep=true to verify SMTP)
+app.get("/api/health", async (req, res) => {
+    const deep = req.query.deep === "true" || req.query.includeSmtp === "true";
+    let dbMode = "unconfigured";
+    try {
+        dbMode = db.getDatabaseMode();
+    } catch (_err) {
+        dbMode = "invalid";
+    }
+
+    const mysqlStatus = dbMode === "mysql"
+        ? await db.checkMysqlHealth()
+        : (dbMode === "sqlite"
+            ? { connected: true, schemaReady: true, mode: "sqlite" }
+            : { connected: false, schemaReady: false, error: "MYSQL_URL is not configured." });
+    const authStatus = await checkSupabaseHealth();
+    const smtpStatus = deep
+        ? await verifySmtpConnection()
+        : { configured: isSmtpConfigured(), checked: false, skipped: true };
+
+    const isHealthy = Boolean(mysqlStatus.connected && mysqlStatus.schemaReady !== false);
+
     res.json({
         success: true,
         message: "BriefReady backend is running",
-        status: supabaseStatus.connected ? "healthy" : "degraded",
-        supabase: supabaseStatus,
+        status: isHealthy ? "healthy" : "degraded",
+        databaseMode: dbMode,
+        mysql: mysqlStatus,
+        auth: authStatus,
         smtp: smtpStatus,
         timestamp: new Date().toISOString()
     });

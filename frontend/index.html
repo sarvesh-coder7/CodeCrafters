@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -9,17 +8,18 @@
 </head>
 <body>
 
-<div class="background"></div>
-<div class="overlay"></div>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
+<div class="background" aria-hidden="true"></div>
+<div class="overlay" aria-hidden="true"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
     <a href="index.html" class="logo">
-        <span class="logo-icon">B</span>
+        <span class="logo-icon" aria-hidden="true">B</span>
         <span>BriefReady</span>
     </a>
 
     <div class="nav-links" id="navLinks">
-        <a href="index.html">Home</a>
+        <a href="index.html" class="active" aria-current="page">Home</a>
         <a href="about.html">About</a>
         <a href="analysepage.html">Analyse</a>
         <a href="history.html">History</a>
@@ -27,27 +27,45 @@
     </div>
 
     <div class="nav-user" id="navUser">
-        <a href="login.html" class="nav-login-button">LOGIN</a>
+        <a href="login.html" class="nav-login-button">Login</a>
     </div>
 
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
 </nav>
 
-<main class="home-main">
+<main class="home-main" id="mainContent">
     <section class="hero">
-        <div class="hero-content">
-            <p class="eyebrow">WELCOME TO YOUR SMART WORKSPACE</p>
-            <h1>Welcome To <span>BriefReady.</span></h1>
-            <p class="hero-description">
-                Transform confusing client conversations into structured,
-                actionable project briefs with BriefReady.
-            </p>
+        <p class="eyebrow">EVIDENCE-GROUNDED REQUIREMENT WORKSPACE</p>
+        <h1>Turn Client Conversations Into <span>Verified Project Briefs.</span></h1>
+        <p class="hero-description">
+            Upload client notes, documents, or screenshots and get an understandable,
+            source-verified requirement review in six structured sections ready for handoff.
+        </p>
 
-            <div class="hero-actions">
-                <a href="login.html" class="main-btn">GET STARTED</a>
-                <a href="about.html" class="secondary-btn">EXPLORE MORE</a>
-            </div>
+        <div class="hero-actions">
+            <a href="analysepage.html" class="main-btn">Start Analysing</a>
+            <a href="about.html" class="secondary-btn">How It Works</a>
         </div>
+    </section>
+
+    <section class="home-highlights" aria-label="Key capabilities">
+        <article class="glass-card highlight-card">
+            <span class="highlight-step">01 • Verbatim Proof</span>
+            <h2>Source-Verified Requirements</h2>
+            <p>Every confirmed requirement stays paired with the exact client quote verified against your uploaded input.</p>
+        </article>
+
+        <article class="glass-card highlight-card">
+            <span class="highlight-step">02 • Clear Gaps</span>
+            <h2>Unclear &amp; Missing Separation</h2>
+            <p>Ambiguous statements and absent project details are flagged separately with ready-to-send client questions.</p>
+        </article>
+
+        <article class="glass-card highlight-card">
+            <span class="highlight-step">03 • Clean Handoff</span>
+            <h2>Saved History &amp; PDF Export</h2>
+            <p>Revisit previous analyses anytime in your workspace or export a clean, formatted report PDF.</p>
+        </article>
     </section>
 </main>
 

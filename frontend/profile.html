@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -9,12 +8,13 @@
 </head>
 <body>
 
-<div class="background"></div>
-<div class="overlay"></div>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
+<div class="background" aria-hidden="true"></div>
+<div class="overlay" aria-hidden="true"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
     <a href="index.html" class="logo">
-        <span class="logo-icon">B</span>
+        <span class="logo-icon" aria-hidden="true">B</span>
         <span>BriefReady</span>
     </a>
 
@@ -23,31 +23,88 @@
         <a href="about.html">About</a>
         <a href="analysepage.html">Analyse</a>
         <a href="history.html">History</a>
-        <a href="profile.html">Profile</a>
+        <a href="profile.html" class="active" aria-current="page">Profile</a>
     </div>
 
     <div class="nav-user" id="navUser">
-        <a href="login.html" class="nav-login-button">LOGIN</a>
+        <a href="login.html" class="nav-login-button">Login</a>
     </div>
 
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
 </nav>
 
-<main class="page-container">
+<main class="page-container" id="mainContent">
     <section class="glass-card form-card wide-card">
         <div class="page-heading">
             <p class="eyebrow">YOUR ACCOUNT</p>
             <h1>My Profile</h1>
-            <p>Your registered information.</p>
+            <p>View and manage your BriefReady account details.</p>
         </div>
 
-        <div id="profileDetails">
+        <p id="profileStatus" class="form-message" role="status" aria-live="polite"></p>
+
+        <div id="profileDetails" aria-live="polite">
             <p class="muted">Loading profile...</p>
         </div>
 
+        <form id="profileEditForm" class="profile-edit-form" hidden>
+            <div class="profile-edit-grid">
+                <div class="form-group">
+                    <label for="profileEditName">Full Name</label>
+                    <input type="text" id="profileEditName" required maxlength="80" autocomplete="name">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditPhone">Phone Number</label>
+                    <input type="tel" id="profileEditPhone" maxlength="30" autocomplete="tel" placeholder="+1 555 010 9900">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditDob">Date of Birth</label>
+                    <input type="text" id="profileEditDob" maxlength="30" placeholder="YYYY-MM-DD">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditGender">Gender</label>
+                    <input type="text" id="profileEditGender" maxlength="30" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditCollege">College / Organization</label>
+                    <input type="text" id="profileEditCollege" maxlength="120" placeholder="Your institution or company">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditDepartment">Department</label>
+                    <input type="text" id="profileEditDepartment" maxlength="120" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                    <label for="profileEditYear">Year of Study / Role</label>
+                    <input type="text" id="profileEditYear" maxlength="60" placeholder="Optional">
+                </div>
+                <div class="form-group full-width">
+                    <label for="profileEditAddress">Address</label>
+                    <textarea id="profileEditAddress" rows="2" maxlength="500" placeholder="Optional"></textarea>
+                </div>
+            </div>
+            <div class="profile-edit-buttons">
+                <button class="main-btn" id="saveProfileBtn" type="submit">Save Profile</button>
+                <button class="secondary-btn" id="cancelProfileEditBtn" type="button">Cancel</button>
+            </div>
+        </form>
+
+        <div id="deleteAccountConfirmPanel" class="profile-delete-panel" hidden>
+            <p><strong>Delete your account permanently?</strong> This deletes your profile, conversations, analyses, and checklist records.</p>
+            <div class="profile-edit-buttons">
+                <button class="danger-btn" id="confirmDeleteAccountBtn" type="button">Confirm Permanent Delete</button>
+                <button class="secondary-btn" id="cancelDeleteAccountBtn" type="button">Keep Account</button>
+            </div>
+        </div>
+
         <div class="profile-actions">
-            <button class="secondary-btn" id="logoutButton" type="button">
-                LOG IN
+            <button class="main-btn" id="editProfileBtn" type="button" hidden>
+                Edit Profile
+            </button>
+            <button class="secondary-btn" id="logoutButton" type="button" hidden>
+                Log Out
+            </button>
+            <button class="danger-btn" id="deleteAccountBtn" type="button" hidden>
+                Delete Account
             </button>
         </div>
     </section>

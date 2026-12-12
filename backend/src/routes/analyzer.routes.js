@@ -1,11 +1,4 @@
-const express = require("express");
-const env = require("../config/env");
-const { authenticate } = require("../middleware/auth.middleware");
-const { upload } = require("../middleware/upload.middleware");
-const analyzerController = require("../controllers/analyzer.controller");
+const { createAnalysisRouter } = require("./analysis.routes");
 
-const router = express.Router();
-
-router.post("/analyze", authenticate, upload.array("files", env.upload.maxFiles), analyzerController.analyze);
-
-module.exports = router;
+// Compatibility alias preserving POST /api/analyzer/analyze without duplicating middleware or controller logic
+module.exports = createAnalysisRouter("/analyze");

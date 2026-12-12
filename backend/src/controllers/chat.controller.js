@@ -15,7 +15,8 @@ const renameChatSchema = z.object({
 async function listChats(req, res, next) {
     try {
         const conversations = await chatService.listConversations({
-            accessToken: req.accessToken
+            accessToken: req.accessToken,
+            userId: req.user.id
         });
         return sendSuccess(res, {
             message: "Conversations retrieved.",
@@ -68,6 +69,7 @@ async function getChat(req, res, next) {
 
         const result = await chatService.getConversationWithMessages({
             accessToken: req.accessToken,
+            userId: req.user.id,
             conversationId: idParsed.data
         });
 
@@ -111,6 +113,7 @@ async function renameChat(req, res, next) {
 
         const updated = await chatService.renameConversation({
             accessToken: req.accessToken,
+            userId: req.user.id,
             conversationId: idParsed.data,
             title: bodyParsed.data.title
         });
@@ -146,6 +149,7 @@ async function deleteChat(req, res, next) {
 
         const deleted = await chatService.deleteConversation({
             accessToken: req.accessToken,
+            userId: req.user.id,
             conversationId: idParsed.data
         });
 

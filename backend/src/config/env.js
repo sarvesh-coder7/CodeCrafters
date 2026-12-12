@@ -43,12 +43,16 @@ const senderEmail = process.env.SENDER_EMAIL || smtpUser || "";
 const senderName = (process.env.SENDER_NAME || "BriefReady").replace(/^["']|["']$/g, "");
 
 if (nodeEnv !== "test") {
+    if (!String(process.env.MYSQL_URL || "").trim()) {
+        console.warn("[env] Warning: Missing MYSQL_URL. Persistent MySQL storage requires MYSQL_URL to be configured.");
+    }
+
     const missingSupabase = [];
     if (!supabaseUrl) missingSupabase.push("SUPABASE_URL");
     if (!supabasePublishableKey) missingSupabase.push("SUPABASE_PUBLISHABLE_KEY");
     if (!supabaseSecretKey) missingSupabase.push("SUPABASE_SECRET_KEY");
     if (missingSupabase.length > 0) {
-        console.warn(`[env] Warning: Missing Supabase configuration (${missingSupabase.join(", ")}). Auth/profile endpoints require these variables.`);
+        console.warn(`[env] Warning: Missing Supabase Auth configuration (${missingSupabase.join(", ")}). Auth identity endpoints require these variables.`);
     }
 
     const missingSmtp = [];
@@ -67,6 +71,14 @@ module.exports = {
     corsOrigin: process.env.CORS_ORIGIN
         ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean)
         : defaultCorsOrigins,
+    mysql: {
+        url: process.env.MYSQL_URL || "",
+        poolLimit: Number(process.env.MYSQL_POOL_LIMIT) || 10,
+        connectTimeoutMs: Number(process.env.MYSQL_CONNECT_TIMEOUT_MS) || 10000,
+        queryTimeoutMs: Number(process.env.MYSQL_QUERY_TIMEOUT_MS) || 15000,
+        ssl: process.env.MYSQL_SSL || "",
+        sslCa: process.env.MYSQL_SSL_CA || ""
+    },
     supabase: {
         url: supabaseUrl,
         publishableKey: supabasePublishableKey,
@@ -89,13 +101,14 @@ module.exports = {
         maxTotalSizeBytes: 30 * 1024 * 1024 // 30 MB total request limit
     },
     ai: {
-        primaryProvider: (process.env.AI_PRIMARY_PROVIDER || "groq").trim().toLowerCase(),
-        fallbackProviders: (process.env.AI_FALLBACK_PROVIDERS || "gemini,astra,grok")
+        primaryProvider: (process.env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase(),
+        fallbackProviders: (process.env.AI_FALLBACK_PROVIDERS || "groq,astra,grok")
             .split(",")
             .map((p) => p.trim().toLowerCase())
             .filter(Boolean),
-        timeoutMs: Number(process.env.AI_TIMEOUT_MS) || 45000,
-        maxRetries: process.env.AI_MAX_RETRIES !== undefined ? Number(process.env.AI_MAX_RETRIES) : 2,
+        timeoutMs: Math.min(Math.max(2000, Number(process.env.AI_TIMEOUT_MS) || 18000), 45000),
+        totalDeadlineMs: Math.min(Math.max(5000, Number(process.env.AI_TOTAL_DEADLINE_MS) || 40000), 55000),
+        maxRetries: process.env.AI_MAX_RETRIES !== undefined ? Math.min(Math.max(0, Number(process.env.AI_MAX_RETRIES)), 2) : 1,
         astra: {
             apiKey: process.env.ASTRA_API_KEY || "",
             baseUrl: process.env.ASTRA_BASE_URL || "",
@@ -115,5 +128,10 @@ module.exports = {
             baseUrl: process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1",
             model: process.env.GROQ_MODEL || "openai/gpt-oss-120b"
         }
+    },
+    demo: {
+        enabled: String(process.env.DEMO_LOGIN_ENABLED || "").trim().toLowerCase() === "true",
+        email: String(process.env.DEMO_ACCOUNT_EMAIL || "").trim().toLowerCase(),
+        password: String(process.env.DEMO_ACCOUNT_PASSWORD || "")
     }
 };

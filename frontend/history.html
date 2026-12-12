@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -9,12 +8,13 @@
 </head>
 <body>
 
-<div class="background"></div>
-<div class="overlay"></div>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
+<div class="background" aria-hidden="true"></div>
+<div class="overlay" aria-hidden="true"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
     <a href="index.html" class="logo">
-        <span class="logo-icon">B</span>
+        <span class="logo-icon" aria-hidden="true">B</span>
         <span>BriefReady</span>
     </a>
 
@@ -22,31 +22,31 @@
         <a href="index.html">Home</a>
         <a href="about.html">About</a>
         <a href="analysepage.html">Analyse</a>
-        <a href="history.html">History</a>
+        <a href="history.html" class="active" aria-current="page">History</a>
         <a href="profile.html">Profile</a>
     </div>
 
     <div class="nav-user" id="navUser">
-        <a href="login.html" class="nav-login-button">LOGIN</a>
+        <a href="login.html" class="nav-login-button">Login</a>
     </div>
 
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
 </nav>
 
-<main class="page-container">
+<main class="page-container" id="mainContent">
     <section class="glass-card form-card wide-card">
         <div class="page-heading">
             <p class="eyebrow">YOUR WORKSPACE</p>
             <h1>Analysis History</h1>
-            <p>View or manage your previously generated project briefs.</p>
+            <p>View saved requirement reviews or export any past brief to PDF.</p>
         </div>
 
-        <div id="historyContainer">
+        <div id="historyContainer" aria-live="polite">
             <p class="muted">Loading your analysis history...</p>
         </div>
 
-        <div style="margin-top: 24px;">
-            <a href="analysepage.html" class="main-btn">START NEW ANALYSIS</a>
+        <div class="profile-actions">
+            <a href="analysepage.html" class="main-btn">Start New Analysis</a>
         </div>
     </section>
 </main>

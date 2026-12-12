@@ -1,6 +1,20 @@
 const env = require("../../config/env");
 
-async function generateWithAstra({ systemPrompt, userPrompt, images = [] }) {
+function supportsVision() {
+    if (process.env.ASTRA_SUPPORTS_VISION === "true") return true;
+    if (process.env.ASTRA_SUPPORTS_VISION === "false") return false;
+    return /vision|gpt-4o|gpt-4\.1|claude-3|claude-4|gemini|scout|maverick/i.test(String(env.ai.astra.model || ""));
+}
+
+function getCapabilities() {
+    return {
+        text: true,
+        vision: supportsVision(),
+        model: env.ai.astra.model || null
+    };
+}
+
+async function generateWithAstra({ systemPrompt, userPrompt, images = [], timeoutMs }) {
     const { apiKey, baseUrl, model } = env.ai.astra;
 
     if (!apiKey || !baseUrl || !model) {
@@ -11,17 +25,21 @@ async function generateWithAstra({ systemPrompt, userPrompt, images = [] }) {
         throw new Error(`Astra AI configuration incomplete (missing: ${missing.join(", ")}).`);
     }
 
+    if (images.length > 0 && !supportsVision()) {
+        throw new Error(`Astra AI model "${model}" does not support image inputs.`);
+    }
+
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 
-    const userContent = [{ type: "text", text: userPrompt }];
-    for (const img of images) {
-        userContent.push({
-            type: "image_url",
-            image_url: {
-                url: `data:${img.mime};base64,${img.base64}`
-            }
-        });
-    }
+    const userContent = images.length > 0
+        ? [
+            { type: "text", text: userPrompt },
+            ...images.map((img) => ({
+                type: "image_url",
+                image_url: { url: `data:${img.mime};base64,${img.base64}` }
+            }))
+        ]
+        : userPrompt;
 
     const response = await fetch(endpoint, {
         method: "POST",
@@ -38,7 +56,7 @@ async function generateWithAstra({ systemPrompt, userPrompt, images = [] }) {
                 { role: "user", content: userContent }
             ]
         }),
-        signal: AbortSignal.timeout(env.ai.timeoutMs)
+        signal: AbortSignal.timeout(timeoutMs || env.ai.timeoutMs)
     });
 
     if (!response.ok) {
@@ -62,5 +80,7 @@ function isConfigured() {
 module.exports = {
     name: "astra",
     isConfigured,
+    supportsVision,
+    getCapabilities,
     generate: generateWithAstra
 };

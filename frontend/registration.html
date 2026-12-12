@@ -8,12 +8,13 @@
 </head>
 <body>
 
-<div class="background"></div>
-<div class="overlay"></div>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
+<div class="background" aria-hidden="true"></div>
+<div class="overlay" aria-hidden="true"></div>
 
-<nav class="navbar">
+<nav class="navbar" aria-label="Main navigation">
     <a href="index.html" class="logo">
-        <span class="logo-icon">B</span>
+        <span class="logo-icon" aria-hidden="true">B</span>
         <span>BriefReady</span>
     </a>
 
@@ -26,47 +27,48 @@
     </div>
 
     <div class="nav-user" id="navUser">
-        <a href="login.html" class="nav-login-button">LOGIN</a>
+        <a href="login.html" class="nav-login-button">Login</a>
     </div>
 
-    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
 </nav>
 
-<main class="page-container narrow">
+<main class="page-container narrow" id="mainContent">
     <section class="glass-card form-card">
         <div class="page-heading">
-            <p class="eyebrow">JOIN BRIEFREADY</p>
-            <h1>Create Account</h1>
-            <p>Create your BriefReady account to start analysing project requirements.</p>
+            <p class="eyebrow">GET STARTED</p>
+            <h1>Create Your Account</h1>
+            <p>Set up your BriefReady workspace to analyse client requirements and export handoff briefs.</p>
         </div>
 
         <form id="registrationForm">
             <div class="form-group">
                 <label for="fullName">Full Name</label>
-                <input type="text" id="fullName" required maxlength="80"
+                <input type="text" id="fullName" required maxlength="80" autocomplete="name"
                        placeholder="Enter your full name">
             </div>
 
             <div class="form-group">
                 <label for="email">Email Address</label>
-                <input type="email" id="email" required
-                       placeholder="Enter your email address">
+                <input type="email" id="email" required autocomplete="email"
+                       placeholder="you@company.com">
             </div>
 
             <div class="form-group">
                 <label for="phone">Phone Number</label>
-                <input type="tel" id="phone" required maxlength="30"
-                       placeholder="Enter your phone number">
+                <input type="tel" id="phone" required maxlength="30" autocomplete="tel"
+                       placeholder="+1 555 010 9900">
             </div>
 
             <div class="form-group">
                 <label for="password">Password</label>
-                <input type="password" id="password" minlength="8" required
-                       placeholder="Create a password">
+                <input type="password" id="password" minlength="8" required autocomplete="new-password"
+                       aria-describedby="passwordHint" placeholder="Create a password">
+                <span id="passwordHint" class="field-hint">Use at least 8 characters.</span>
             </div>
 
-            <button class="main-btn full-btn" type="submit">CREATE ACCOUNT</button>
-            <p id="registrationMessage" class="form-message" aria-live="polite"></p>
+            <button class="main-btn full-btn" type="submit">Create Account</button>
+            <p id="registrationMessage" class="form-message" role="status" aria-live="polite"></p>
         </form>
 
         <div id="registrationOtpSection" class="otp-section" hidden>
@@ -82,16 +84,16 @@
                 <input type="text" inputmode="numeric" maxlength="1" class="otp-digit" aria-label="Digit 6">
             </div>
 
-            <p id="regOtpTimer" class="otp-timer">Code expires in 05:00</p>
+            <p id="regOtpTimer" class="otp-timer" aria-live="polite">Code expires in 05:00</p>
 
-            <button type="button" id="verifyRegOtpBtn" class="main-btn full-btn">VERIFY EMAIL</button>
+            <button type="button" id="verifyRegOtpBtn" class="main-btn full-btn">Verify Email</button>
 
             <div class="otp-actions">
                 <button type="button" id="resendRegOtpBtn" class="secondary-btn">Resend OTP</button>
                 <button type="button" id="changeRegEmailBtn" class="secondary-btn">Change Email</button>
             </div>
 
-            <p id="regOtpMessage" class="form-message" aria-live="polite"></p>
+            <p id="regOtpMessage" class="form-message" role="status" aria-live="polite"></p>
         </div>
 
         <p class="form-switch">
