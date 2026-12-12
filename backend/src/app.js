@@ -13,6 +13,7 @@ const { getAiHealth } = require("./ai/providerManager");
 const { isSmtpConfigured, verifySmtpConnection } = require("./services/emailService");
 const { csrfProtection } = require("./middleware/csrf.middleware");
 const { apiLimiter } = require("./middleware/rateLimiters");
+const { requestContextMiddleware } = require("./middleware/requestContext");
 
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
@@ -62,6 +63,7 @@ if (env.nodeEnv !== "test") {
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 app.use(cookieParser());
+app.use(requestContextMiddleware);
 
 app.use("/api", apiLimiter);
 app.use("/api", csrfProtection);
@@ -74,6 +76,22 @@ app.get("/api/health/live", (_req, res) => {
         timestamp: new Date().toISOString()
     });
 });
+
+function sanitizeDbHealthPayload(mysqlStatus = {}) {
+    const safe = {
+        mode: "mysql",
+        connected: Boolean(mysqlStatus.connected),
+        schemaReady: Boolean(mysqlStatus.schemaReady),
+        tlsEnabled: Boolean(mysqlStatus.tlsEnabled)
+    };
+    if (mysqlStatus.latencyMs !== undefined) safe.latencyMs = mysqlStatus.latencyMs;
+    if (Array.isArray(mysqlStatus.missingTables) && mysqlStatus.missingTables.length > 0) {
+        safe.missingTables = mysqlStatus.missingTables;
+    }
+    if (mysqlStatus.error) safe.error = mysqlStatus.error;
+    if (mysqlStatus.code) safe.code = mysqlStatus.code;
+    return safe;
+}
 
 // Database readiness probe (does not block on SMTP)
 app.get("/api/health/ready", async (_req, res) => {
@@ -123,10 +141,7 @@ app.get("/api/health/ready", async (_req, res) => {
     return res.status(isReady ? 200 : 503).json({
         success: isReady,
         status: isReady ? "ready" : "not_ready",
-        database: {
-            mode: "mysql",
-            ...mysqlStatus
-        },
+        database: sanitizeDbHealthPayload(mysqlStatus),
         timestamp: new Date().toISOString()
     });
 });
@@ -142,7 +157,7 @@ app.get("/api/health", async (req, res) => {
     }
 
     const mysqlStatus = dbMode === "mysql"
-        ? await db.checkMysqlHealth()
+        ? sanitizeDbHealthPayload(await db.checkMysqlHealth())
         : (dbMode === "sqlite"
             ? { connected: true, schemaReady: true, mode: "sqlite" }
             : { connected: false, schemaReady: false, error: "MYSQL_URL is not configured." });

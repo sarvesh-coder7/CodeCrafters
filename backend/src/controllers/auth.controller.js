@@ -409,6 +409,14 @@ async function login(req, res, next) {
             });
         }
 
+        if (isTrustedDemoAccount(data.user)) {
+            return sendError(res, {
+                status: 403,
+                message: "Use the \"Try Demo Account\" button below to sign in to the Judge Demo account.",
+                code: "USE_DEMO_LOGIN_BUTTON"
+            });
+        }
+
         const sealedSession = otpService.sealSessionToken(JSON.stringify({
             accessToken: data.session.access_token,
             refreshToken: data.session.refresh_token || "",

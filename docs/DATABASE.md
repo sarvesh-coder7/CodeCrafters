@@ -1,39 +1,110 @@
-# BriefReady Database Architecture (MySQL)
+# BriefReady Database Architecture & Source-of-Truth Specification
 
-## Overview
-
-BriefReady uses **MySQL 8.0+** (via `mysql2/promise` in [mysql.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/mysql.js)) as the single persistent database for all application data:
-
-- User profiles (`profiles`)
-- OTP verification challenges (`otp_challenges`)
-- Chat conversations & messages (`chat_conversations`, `chat_messages`)
-- Project analyses, original AI snapshots & edited briefs (`brief_analyses`)
-- Relational development checklist items (`checklist_items`)
-- Idempotent submission guards (`analysis_idempotency`)
-
-**Supabase Auth** (`supabase.auth.*` / `supabaseAdmin.auth.*`) handles user authentication tokens and identity verification only. No parallel Supabase PostgreSQL application storage is used, and temporary SQLite (`node:sqlite`) is strictly confined to offline automated test runs (`NODE_ENV=test` without `MYSQL_URL`) and blocked in production (`NODE_ENV=production` or `VERCEL`).
+**Reconciled:** 2026-12-12  
+**Production Database:** MySQL 8.0+ (`mysql2/promise` via `MYSQL_URL`)  
+**Identity Provider:** Supabase Auth (`https://wqkccgbycoxgzwinqjtu.supabase.co` — Auth only)
 
 ---
 
-## Entity Relationships
+## 1. Database Ownership Diagram (Single Source of Truth)
 
 ```text
-Supabase Auth User (user_id)
-  ├──< profiles (1:1, PK id = auth user id)
-  ├──< otp_challenges (1:N, indexed on email, purpose, created_at)
-  ├──< analysis_idempotency (1:N, UNIQUE (user_id, idempotency_key))
-  ├──< chat_conversations (1:N, indexed on (user_id, updated_at))
-  │       ├──< chat_messages (1:N, FK conversation_id CASCADE)
-  │       └──< brief_analyses (1:N, FK conversation_id SET NULL)
-  └──< brief_analyses (1:N, JSON original_snapshot & result_json)
-          └──< checklist_items (1:N, PK (analysis_id, id), FK analysis_id CASCADE)
+┌───────────────────────────────────────────────────────────────────────────────┐
+│                SUPABASE PROJECT: CodeCrafters (wqkccgbycoxgzwinqjtu)          │
+├───────────────────────────────────────────────────────────────────────────────┤
+│  AUTHORITATIVE: Supabase Auth (auth.* schema)                                 │
+│  ├── auth.users          (credentials, email_confirmed_at, app_metadata)      │
+│  ├── auth.identities     (provider identity links)                            │
+│  └── auth.sessions / auth.refresh_tokens (JWT session lifecycle)              │
+│                                                                               │
+│  LEGACY / TRANSITIONAL ONLY (public.* schema — unused by Round 3 backend)     │
+│  ├── public.profiles (3 rows), public.chat_conversations (2), chat_messages(6)│
+│  └── trigger on_auth_user_created -> public.handle_new_user()                 │
+│      (Active only for pre-Round-3 bc85b24; retire after Round 3 cutover)      │
+└───────────────────────────────────────┬───────────────────────────────────────┘
+                                        │ Logical user_id / id (UUID string)
+                                        │ (No cross-engine FK; verified via JWT)
+                                        ▼
+┌───────────────────────────────────────────────────────────────────────────────┐
+│                MYSQL 8.0+ PRODUCTION DATABASE (MYSQL_URL)                     │
+│                Schema: backend/migrations/001_initial_mysql_schema.sql        │
+├───────────────────────────────────────────────────────────────────────────────┤
+│  schema_migrations (SHA-256 migration tracking via migrator.js)               │
+│                                                                               │
+│  profiles (1:1 with Auth user_id) ────[Canonical user profile & photo]        │
+│  otp_challenges (1:N by user_id/email) [scrypt OTP hashes + sealed tokens]    │
+│  analysis_idempotency (UNIQUE user_id, idempotency_key) [24h replay guard]    │
+│                                                                               │
+│  chat_conversations (1:N by user_id)                                          │
+│    ├──< chat_messages (FK conversation_id ON DELETE CASCADE)                  │
+│    │      └── analysis_id (soft reference to brief_analyses.id)               │
+│    └──< brief_analyses (FK conversation_id ON DELETE SET NULL)                │
+│           ├── original_snapshot JSON (immutable baseline)                     │
+│           ├── result_json JSON       (canonical brief + requirements)         │
+│           └──< checklist_items (PK analysis_id, id; FK ON DELETE CASCADE)     │
+└───────────────────────────────────────────────────────────────────────────────┘
+
+┌───────────────────────────────────────────────────────────────────────────────┐
+│                SQLITE TEST ADAPTER (node:sqlite — Test-Only)                  │
+├───────────────────────────────────────────────────────────────────────────────┤
+│  Active ONLY when NODE_ENV=test and MYSQL_URL is unset.                       │
+│  Blocked in production & Vercel (503 SQLITE_DISALLOWED_IN_PRODUCTION).        │
+│  Note: Uses integer `analyses` table; does NOT prove live MySQL integrity.    │
+└───────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## Environment Configuration (Backend Only)
+## 2. Authoritative Responsibility Matrix (By System & Service)
 
-Set `MYSQL_URL` in `backend/.env` or your deployment environment variables. **Never expose `MYSQL_URL` to frontend code.**
+Every entity has **one** authoritative owner. Derived copies or best-effort mirrors are explicitly documented so no entity has multiple undocumented sources of truth.
+
+### 2.1 System Roles
+
+| System | Role in Round 3 | Explicit Boundaries |
+| :--- | :--- | :--- |
+| **Supabase Auth** ([supabase.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/supabase.js)) | **Identity Provider Only** | Owns user accounts, password verification, JWT issuance/refresh, `email_confirmed_at`, and trusted `app_metadata` (`demo_account`, `role`). Zero `.from(...)` PostgREST table calls exist in Round 3 code. |
+| **MySQL 8.0+** ([mysql.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/mysql.js)) | **Single Persistent App Database** | Owns all 7 business tables (`profiles`, `otp_challenges`, `chat_conversations`, `chat_messages`, `brief_analyses`, `checklist_items`, `analysis_idempotency`) plus `schema_migrations`. |
+| **SQLite (`node:sqlite`)** ([database.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/database.js)) | **Offline Unit/Integration Test Adapter** | Allowed **only** when `NODE_ENV=test` and `MYSQL_URL` is unset (or `DB_ADAPTER=sqlite` in test mode). Disallowed in `development`, `production`, and `VERCEL` (`503 SQLITE_DISALLOWED_IN_PRODUCTION`). |
+| **Supabase PostgreSQL (`public.*`)** | **Legacy Round 2 Footprint (Read-Only / Decommission Pending)** | Currently holds `public.profiles` (3 rows), `public.chat_conversations` (2 rows), `public.chat_messages` (6 rows) used by deployed Round 2 commit `bc85b24`. Unused by Round 3 (`round3-final`); must not be written to by Round 3 and should be backed up and retired after Round 3 cutover. |
+
+### 2.2 Service-to-Database Mapping & Source-of-Truth Rules
+
+| Backend Service / Controller | Production DB Table(s) | Authoritative Source of Truth & Sync Rules |
+| :--- | :--- | :--- |
+| [profileService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/profileService.js) & [user.controller.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/controllers/user.controller.js) | MySQL `profiles` | **Source of truth:** MySQL `profiles`. On `PUT /api/users/me`, non-photo metadata is mirrored best-effort to `supabaseAdmin.auth.admin.updateUserById`. On `GET /api/users/me`, if no MySQL row exists yet, one is auto-seeded from Supabase Auth `user_metadata`. |
+| [otpService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/otpService.js) | MySQL `otp_challenges` | **Source of truth:** MySQL `otp_challenges`. Stores `scrypt` OTP hashes, attempt counts, expiry, and AES-256-GCM sealed session/password payloads. |
+| [chatService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/chatService.js) | MySQL `chat_conversations`, `chat_messages` | **Source of truth:** MySQL `chat_conversations` and `chat_messages`. Every query scopes by `user_id`. |
+| [developerBriefService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/developerBriefService.js) | MySQL `brief_analyses`, `checklist_items`, `chat_conversations`, `chat_messages` | **Brief & requirements source of truth:** `brief_analyses.result_json` (plus immutable `original_snapshot`).<br>**Checklist source of truth:** Relational `checklist_items` (`PK (analysis_id, id)`). Within the same `withTransaction()`, `persistUpdatedAnalysisResult()` syncs `checklist_items`, updates `brief_analyses.result_json`, and updates the linked assistant turn in `chat_messages.content` via `syncEditedBriefToConversation()`. |
+| [checklistUtils.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/utils/checklistUtils.js) | None (pure helper) | Stateless normalization, priority calibration, progress calculation, and re-analysis merge logic consumed by `requirementAnalyzer.js` and `developerBriefService.js`. |
+| [idempotencyService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/idempotencyService.js) | MySQL `analysis_idempotency` | **Source of truth:** MySQL `analysis_idempotency` (`UNIQUE (user_id, idempotency_key)`). Uses `SELECT ... FOR UPDATE` transactions to prevent duplicate concurrent analyses. |
+| [demoService.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/services/demoService.js) | MySQL (via `chatService` & `developerBriefService`) | Seeds and resets the isolated `BrightCare Dental` sample workspace for the Judge Demo account (`app_metadata.demo_account=true`). |
+
+---
+
+## 3. Data Integrity & Ownership Guarantees
+
+### 3.1 Ownership & Relational Rules Verified in Source Code & Migrations
+
+- **Conversations -> User:** `chat_conversations.user_id` is `VARCHAR(64) NOT NULL` indexed by `(user_id, updated_at)`. All list/get/rename/delete/insert queries require `user_id = ?`.
+- **Messages -> Conversation & User:** `chat_messages.conversation_id` is `CHAR(36) NOT NULL` with `FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE`. `saveChatExchange()` and `saveAnalysisWithChatExchange()` lock the parent conversation with `WHERE id = ? AND user_id = ? FOR UPDATE` before inserting messages.
+- **Analyses -> User & Conversation:** `brief_analyses.user_id` is `VARCHAR(64) NOT NULL`, and `conversation_id` has `FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE SET NULL` (deleting a conversation keeps the saved analysis intact). All reads/updates/deletes filter `WHERE id = ? AND user_id = ?`.
+- **Checklist Items -> Analysis & User:** `checklist_items` uses composite `PRIMARY KEY (analysis_id, id)` and `FOREIGN KEY (analysis_id) REFERENCES brief_analyses(id) ON DELETE CASCADE`. Every CRUD operation scopes by `(analysis_id, user_id)`.
+- **Edits & Immutable Baseline:** `updateUserAnalysis`, `addRequirementItem`, `updateRequirementItem`, `deleteRequirementItem`, `addChecklistItem`, `updateChecklistItem`, and `deleteChecklistItem` verify ownership via `getUserAnalysisById({ userId, analysisId })`, preserve `originalSnapshot`, and update `brief_analyses`, `checklist_items`, and linked `chat_messages` atomically inside `db.withTransaction()`.
+- **Account Deletion (`DELETE /api/users/me`):** `deleteAllUserRecords(userId)` deletes all rows across all 7 MySQL tables inside a single transaction (`checklist_items`, `brief_analyses`, `chat_messages`, `chat_conversations`, `analysis_idempotency`, `otp_challenges`, `profiles`), followed by `supabaseAdmin.auth.admin.deleteUser(userId)`.
+
+### 3.2 Known Integrity Caveats Tracked for Hardening
+
+1. **`chat_messages.analysis_id` soft reference:** Indexed (`idx_chat_messages_analysis`), but [001_initial_mysql_schema.sql](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/migrations/001_initial_mysql_schema.sql) does not define an `ON DELETE SET NULL` foreign key from `chat_messages.analysis_id` to `brief_analyses(id)`, and `deleteUserAnalysis` does not clear `chat_messages.analysis_id`.
+2. **Cross-system account deletion ordering:** [user.controller.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/controllers/user.controller.js) deletes MySQL records before calling `supabaseAdmin.auth.admin.deleteUser()`; if the Supabase Auth call fails, the MySQL wipe is already committed.
+3. **SQLite test schema divergence:** The `node:sqlite` test schema in [database.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/database.js) uses an `analyses` table with integer `AUTOINCREMENT` IDs and omits `original_snapshot` / `brief_edited` columns, and `getLatestAnalysisByConversation()` omits the `checklistCustomized && checklistRows.length === 0` guard used in `getUserAnalysisById()`.
+4. **Supabase `handle_new_user()` trigger incompatibility:** On Supabase project `wqkccgbycoxgzwinqjtu`, `on_auth_user_created` executes `public.handle_new_user()`, inserting into `public.profiles (id, full_name, phone)` where `phone` is `NOT NULL` with no default. Creating an Auth user without `user_metadata.phone` (such as [provision-demo.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/scripts/provision-demo.js)) fails unless the trigger is updated or retired.
+
+---
+
+## 4. Environment Configuration & MySQL Connection Behavior
+
+Set `MYSQL_URL` in `backend/.env` or Vercel environment variables (**backend only — never expose to frontend**):
 
 ```env
 MYSQL_URL=mysql://user:password@host:3306/briefready
@@ -45,26 +116,21 @@ MYSQL_URL=mysql://user:password@host:3306/briefready
 # MYSQL_QUERY_TIMEOUT_MS=15000
 ```
 
-### Connection Pool, TLS & Serverless Behavior ([mysql.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/mysql.js))
-- **Pooling:** Reuses a module-scoped `mysql2/promise` pool with `waitForConnections: true`, `enableKeepAlive: true`, `idleTimeout: 60000`, and lower serverless defaults (`connectionLimit: 5`, `maxIdle: 2`) when `VERCEL` or `AWS_LAMBDA_FUNCTION_NAME` is detected.
-- **TLS:** Automatically enables TLS (`minVersion: "TLSv1.2"`) for remote hosts (any host other than `localhost`, `127.0.0.1`, `::1`), `mysqls://` URLs, `?ssl-mode=REQUIRED`, or `MYSQL_SSL=true`. Supports custom CA certificates via `MYSQL_SSL_CA`.
-- **Timeouts & Safety:** Enforces `connectTimeout` (`10s` default) and per-query `timeout` (`15s` default), parameterized `?` bindings on every SQL statement, explicit `withTransaction()` boundaries, and secret-redacting logger rules (`mysql://...` URIs redacted).
+- **Pooling ([mysql.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/mysql.js)):** Module-scoped `mysql2/promise` pool with `waitForConnections: true`, `enableKeepAlive: true`, `idleTimeout: 60000`, and serverless caps (`connectionLimit: 5`, `maxIdle: 2`) under `VERCEL` or `AWS_LAMBDA_FUNCTION_NAME`.
+- **TLS:** Automatically enables TLS (`minVersion: "TLSv1.2"`) for remote hosts (not `localhost`, `127.0.0.1`, `::1`), `mysqls://` URLs, `?ssl-mode=REQUIRED`, or `MYSQL_SSL=true`.
+- **Fail-Closed Safety:** Missing `MYSQL_URL` returns `503 PERSISTENT_DB_UNCONFIGURED` in production/development and `503` on `GET /api/health/ready`.
 
 ---
 
-## Database Migrations
+## 5. Migrations & Safe Production Procedures
 
-Version-controlled SQL migrations live in [backend/migrations/](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/migrations/001_initial_mysql_schema.sql) and are tracked cleanly in the `schema_migrations` table via SHA-256 checksums ([migrator.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/db/migrator.js)).
+### 5.1 MySQL Migrations (`backend/migrations/`)
 
-### Commands
-
-Create the target MySQL database first (if it does not exist yet):
+Version-controlled SQL migrations live in [001_initial_mysql_schema.sql](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/migrations/001_initial_mysql_schema.sql) and are tracked in `schema_migrations` by SHA-256 checksum via [migrator.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/db/migrator.js).
 
 ```sql
 CREATE DATABASE IF NOT EXISTS briefready CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
-
-Run migrations (safe and idempotent — never drops tables or erases existing data):
 
 ```bash
 npm run migrate
@@ -72,68 +138,30 @@ npm run migrate
 npm --prefix backend run migrate
 ```
 
-To add future schema updates:
-1. Never edit an already-applied `.sql` file in `backend/migrations/`.
-2. Create the next numbered file, e.g. `backend/migrations/002_add_feature.sql`, using safe `ALTER TABLE ... ADD COLUMN` or `CREATE TABLE IF NOT EXISTS ...` statements.
-3. Run `npm run migrate` again.
+Never edit an already-applied `.sql` migration file; add a new numbered `002_*.sql` file with safe `CREATE TABLE IF NOT EXISTS` or `ALTER TABLE ... ADD COLUMN` statements.
+
+### 5.2 Backup, Supabase Reconciliation & Cutover Plan (Review Before Applying)
+
+Before applying changes to production:
+
+1. **Take consistent backups:**
+   - **MySQL (once provisioned):**
+     ```bash
+     mysqldump --single-transaction --routines --triggers -h <host> -u <user> -p <database> > briefready_mysql_backup_$(date +%F).sql
+     ```
+   - **Supabase legacy `public.*` data (before retiring Round 2 tables):** Export `public.profiles`, `public.chat_conversations`, and `public.chat_messages` (`pg_dump` or Supabase CSV/JSON export).
+2. **Apply MySQL initial schema:** Run `MYSQL_URL="mysql://..." npm run migrate` and verify `GET /api/health/ready` returns `200 OK` (`database.mode: "mysql"`, `schemaReady: true`).
+3. **Remediate Supabase Auth trigger & security lints (non-destructive SQL, apply only after review):**
+   - Make `public.handle_new_user()` null-safe (`COALESCE(..., '')`) and `REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;` so `provision-demo.js` succeeds and Supabase Security Advisors `0028`/`0029` are resolved.
+   - Enable **Leaked Password Protection** in Supabase Auth.
+   - Once Round 3 (`round3-final`) is live on Vercel and legacy records are backed up/migrated, drop the obsolete `on_auth_user_created` trigger and decommission `public.chat_messages`, `public.chat_conversations`, and `public.profiles` cleanly.
 
 ---
 
-## Safe Backup & Legacy Data Migration Procedure
+## 6. Verification Status (2026-12-12)
 
-Before deploying schema updates or migrating existing records into MySQL:
-
-1. **Take a consistent backup:**
-   ```bash
-   mysqldump --single-transaction --routines --triggers -h <host> -u <user> -p <database> > briefready_backup_$(date +%F).sql
-   ```
-2. **Apply MySQL migrations:**
-   ```bash
-   MYSQL_URL="mysql://..." npm run migrate
-   ```
-3. **Migrate legacy records safely:** Export JSON/CSV rows per user from any prior data store, upsert users cleanly by `id` into `profiles`, insert `chat_conversations` before `chat_messages` and `brief_analyses`, and populate `checklist_items` using parameterized transactions (`INSERT IGNORE` / `ON DUPLICATE KEY UPDATE`).
-4. **Verify health readiness:**
-   ```bash
-   GET /api/health/ready
-   ```
-   Returns `200 OK` (`database.mode: "mysql"`, `schemaReady: true`) only when the database connection and all 7 application tables are healthy.
-
----
-
-## Integration Verification Against a Real MySQL Instance
-
-Run the dedicated MySQL integration suite against your configured `MYSQL_URL`:
-
-```bash
-npm run test:mysql
-# or
-npm --prefix backend run test:mysql
-```
-
-[mysqlIntegration.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/mysqlIntegration.test.js) tests real connectivity, migration execution, profile persistence, OTP persistence/consumption/lockout, transactional chat + analysis saves + rollback, checklist CRUD + progress tracking, cross-user ownership isolation, backend pool restart persistence, and cascade deletion.
-
----
-
-## MySQL Verification Report (2026-12-12)
-
-### Environment & Configuration Check (Task 1)
-- Inspected `MYSQL_URL` across [backend/.env](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/.env), [.env](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/.env), and process environment variables without printing secrets: **`MYSQL_URL` is not configured (`process.env MYSQL_URL set: false`, no MySQL keys in `.env` files)**.
-- Verified production/serverless deployment safeguards in [database.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/database.js) and [mysql.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/src/config/mysql.js):
-  - `checkMysqlHealth()` reports `{ connected: false, schemaReady: false, error: "MYSQL_URL is not configured." }`.
-  - `requirePersistentDatabase()` fails closed with **HTTP `503` (`PERSISTENT_DB_UNCONFIGURED`)**.
-  - Production/Vercel runtime (`VERCEL=1` / `NODE_ENV=production`) explicitly rejects `DB_ADAPTER=sqlite` with **HTTP `503` (`SQLITE_DISALLOWED_IN_PRODUCTION`)** and configures serverless pool sizing (`connectionLimit: 5`, `maxIdle: 2`) plus TLS `minVersion: "TLSv1.2"` for remote hosts.
-  - Database connection failure test against an unreachable port (`127.0.0.1:1`) cleanly returned sanitized **HTTP `503` (`DB_CONNECTION_ERROR`)** without leaking credentials.
-
-### Executed MySQL Commands & Observed Outcomes
-- `npm run migrate` -> **Blocked (exit `1`):** `[migrate] ERROR: MYSQL_URL is not configured.`
-- `npm run test:mysql` -> **Blocked (exit `1`):** `BLOCKED: MYSQL_URL is not configured. Set MYSQL_URL in backend/.env or environment variables to run real MySQL integration tests.`
-
-### Live Task Matrix
-
-| Task Scope | Status | Notes |
-| :--- | :--- | :--- |
-| Task 1: `MYSQL_URL` configuration & fail-closed checks | **Verified** | Confirmed unconfigured `MYSQL_URL`, `503` unconfigured guard, TLS/serverless pool parsing, and production SQLite prohibition. |
-| Task 13: Database connection failure handling | **Verified** | Unreachable port returned sanitized `DB_CONNECTION_ERROR` (`503`) with zero secret exposure. |
-| Tasks 2–4: Server connection, migrations, table verification | **Blocked** | Requires a configured `MYSQL_URL` pointing to a reachable MySQL 8+ server (`npm run migrate`). |
-| Tasks 5–12 & 14: Live `test:mysql` suite (chat, analysis, edit, checklist, restart recovery, multi-user isolation, MySQL rollback) | **Blocked** | Offline `node:sqlite` tests are **not** treated as MySQL proof. Re-run `npm run test:mysql` once `MYSQL_URL` is provisioned. |
-
+| Verification Scope | Command | Result | What It Proves / Does Not Prove |
+| :--- | :--- | :--- | :--- |
+| **Offline Unit & Persistence Tests** | `npm test` | **PASS (`94/94`)** | Verifies SQL DDL invariants, fail-closed `503` guards, TLS/serverless pool parsing, secret redaction, and repository logic against **mocked Auth/SMTP/AI and `node:sqlite`**. **Does NOT prove live MySQL integrity.** |
+| **Live Supabase Auth Lifecycle** | `npm run test:auth` | **PASS (`1/1`)** | Verified live reachability, user creation, sign-in, JWT `getUser`, refresh rotation, metadata update, and user deletion against `wqkccgbycoxgzwinqjtu`. |
+| **Real MySQL Integration Suite** | `npm run test:mysql` | **BLOCKED (exit `1`)** | Fails immediately with `BLOCKED: MYSQL_URL is not configured`. Must be executed against the provisioned production/staging MySQL 8.0+ database before Round 3 sign-off. |

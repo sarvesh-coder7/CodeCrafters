@@ -39,6 +39,17 @@ function buildConversationContext(existingMessages, latestMessage) {
 
 async function analyse(req, res, next) {
     const files = req.files || [];
+    if (req.telemetry) {
+        req.telemetry.operation = "analyse";
+    }
+    const requestAbort = new AbortController();
+    const abortListener = () => {
+        if (!res.writableEnded) {
+            requestAbort.abort();
+        }
+    };
+    req.on("aborted", abortListener);
+    res.on("close", abortListener);
     try {
         const conversation = typeof req.body.conversation === "string" ? req.body.conversation.trim() : "";
         const rawConversationId = typeof req.body.conversationId === "string" ? req.body.conversationId.trim() : "";
@@ -145,8 +156,13 @@ async function analyse(req, res, next) {
             });
 
             if (idemState.action === "replay") {
+                if (req.telemetry) {
+                    req.telemetry.outcome = "idempotent_replay";
+                    req.telemetry.provider = idemState.response?.providerUsed;
+                }
                 return res.status(200).json({
                     ...idemState.response,
+                    ...(req.requestId ? { requestId: req.requestId } : {}),
                     idempotentReplay: true
                 });
             }
@@ -227,7 +243,8 @@ async function analyse(req, res, next) {
                 documents,
                 images
             }, {
-                onProgress: emitStage
+                onProgress: emitStage,
+                signal: requestAbort.signal
             });
             inFlightRequests.set(dedupeKey, analysisPromise);
 
@@ -364,6 +381,7 @@ async function analyse(req, res, next) {
 
             const responsePayload = {
                 success: true,
+                ...(req.requestId ? { requestId: req.requestId } : {}),
                 analysisId,
                 providerUsed,
                 primaryProvider,
@@ -375,6 +393,12 @@ async function analyse(req, res, next) {
                 originalSnapshot,
                 ...analysis
             };
+
+            if (req.telemetry) {
+                req.telemetry.outcome = "success";
+                req.telemetry.provider = providerUsed;
+                req.telemetry.usedFallback = usedFallback;
+            }
 
             if (idempotencyStarted) {
                 await idempotencyService.completeRequest({
@@ -401,6 +425,9 @@ async function analyse(req, res, next) {
                     idempotencyKey
                 }).catch(() => {});
             }
+            if (req.telemetry && err?.code) {
+                req.telemetry.errorCode = String(err.code);
+            }
             if (streamActive) {
                 const status = err?.statusCode || 500;
                 const safeMsg = logger.redactString(
@@ -409,7 +436,7 @@ async function analyse(req, res, next) {
                         : (err?.message || "Analysis failed.")
                 );
                 if (!res.writableEnded) {
-                    res.write(`${JSON.stringify({ type: "error", status, ...(err?.code ? { code: String(err.code) } : {}), error: safeMsg })}\n`);
+                    res.write(`${JSON.stringify({ type: "error", status, ...(req.requestId ? { requestId: req.requestId } : {}), ...(err?.code ? { code: String(err.code) } : {}), error: safeMsg })}\n`);
                     return res.end();
                 }
                 return undefined;
@@ -419,6 +446,8 @@ async function analyse(req, res, next) {
     } catch (err) {
         next(err);
     } finally {
+        req.off?.("aborted", abortListener);
+        res.off?.("close", abortListener);
         cleanupUploadedFiles(files);
     }
 }

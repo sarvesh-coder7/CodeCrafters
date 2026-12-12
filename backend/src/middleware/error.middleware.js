@@ -50,17 +50,24 @@ function errorHandler(err, req, res, _next) {
     }
 
     if (err && err.statusCode) {
+        if (req?.telemetry && err.code) req.telemetry.errorCode = String(err.code);
         return res.status(err.statusCode).json({
             success: false,
+            ...(req?.requestId ? { requestId: req.requestId } : {}),
             ...(err.code ? { code: String(err.code) } : {}),
             error: logger.redactString(err.message || "Request could not be completed.")
         });
     }
 
-    logger.error("[Server Error]", err && err.message ? err.message : "Unexpected error");
+    if (req?.telemetry) req.telemetry.errorCode = "INTERNAL_ERROR";
+    logger.error("[Server Error]", {
+        ...(req?.requestId ? { requestId: req.requestId } : {}),
+        message: err && err.message ? err.message : "Unexpected error"
+    });
 
     res.status(500).json({
         success: false,
+        ...(req?.requestId ? { requestId: req.requestId } : {}),
         code: "INTERNAL_ERROR",
         error: "An internal server error occurred. Please try again later."
     });

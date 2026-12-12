@@ -71,8 +71,19 @@ function createDeadlineError() {
     return err;
 }
 
-async function runProviderWithBudget(provider, payload, timeoutMs) {
+function createAbortedError() {
+    const err = new Error("Analysis request was cancelled before completion.");
+    err.statusCode = 499;
+    err.code = "REQUEST_ABORTED";
+    return err;
+}
+
+async function runProviderWithBudget(provider, payload, timeoutMs, signal = null) {
+    if (signal?.aborted) {
+        throw createAbortedError();
+    }
     let timer = null;
+    let onAbort = null;
     try {
         const timeoutPromise = new Promise((_, reject) => {
             timer = setTimeout(() => {
@@ -82,18 +93,33 @@ async function runProviderWithBudget(provider, payload, timeoutMs) {
             }, timeoutMs);
         });
 
-        return await Promise.race([
-            provider.generate({ ...payload, timeoutMs }),
+        const raceList = [
+            provider.generate({ ...payload, timeoutMs, ...(signal ? { signal } : {}) }),
             timeoutPromise
-        ]);
+        ];
+
+        if (signal) {
+            raceList.push(new Promise((_, reject) => {
+                onAbort = () => reject(createAbortedError());
+                signal.addEventListener("abort", onAbort, { once: true });
+            }));
+        }
+
+        return await Promise.race(raceList);
     } finally {
         clearTimeout(timer);
+        if (signal && onAbort) {
+            signal.removeEventListener("abort", onAbort);
+        }
     }
 }
 
-async function callWithRetries(provider, payload, maxRetries, deadlineAt, perProviderTimeoutMs) {
+async function callWithRetries(provider, payload, maxRetries, deadlineAt, perProviderTimeoutMs, signal = null) {
     let lastErr = null;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        if (signal?.aborted) {
+            throw createAbortedError();
+        }
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= MIN_ATTEMPT_BUDGET_MS) {
             throw createDeadlineError();
@@ -101,11 +127,14 @@ async function callWithRetries(provider, payload, maxRetries, deadlineAt, perPro
 
         const attemptTimeoutMs = Math.min(perProviderTimeoutMs, remainingMs);
         try {
-            return await runProviderWithBudget(provider, payload, attemptTimeoutMs);
+            return await runProviderWithBudget(provider, payload, attemptTimeoutMs, signal);
         } catch (err) {
+            if (err && err.code === "REQUEST_ABORTED") {
+                throw err;
+            }
             lastErr = err;
             const postRemainingMs = deadlineAt - Date.now();
-            const canRetry = attempt < maxRetries && isTransientError(err) && postRemainingMs > 1200;
+            const canRetry = !signal?.aborted && attempt < maxRetries && isTransientError(err) && postRemainingMs > 1200;
             if (!canRetry) {
                 throw err;
             }
@@ -121,8 +150,8 @@ async function callWithRetries(provider, payload, maxRetries, deadlineAt, perPro
     throw lastErr;
 }
 
-async function generateAndValidateWithProvider(provider, payload, maxRetries, validateResponse, deadlineAt, perProviderTimeoutMs) {
-    let rawText = await callWithRetries(provider, payload, maxRetries, deadlineAt, perProviderTimeoutMs);
+async function generateAndValidateWithProvider(provider, payload, maxRetries, validateResponse, deadlineAt, perProviderTimeoutMs, signal = null) {
+    let rawText = await callWithRetries(provider, payload, maxRetries, deadlineAt, perProviderTimeoutMs, signal);
 
     if (typeof validateResponse !== "function") {
         return { rawText, parsed: null };
@@ -132,6 +161,9 @@ async function generateAndValidateWithProvider(provider, payload, maxRetries, va
         const parsed = validateResponse(rawText);
         return { rawText, parsed };
     } catch (validationErr) {
+        if (signal?.aborted) {
+            throw createAbortedError();
+        }
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= MIN_ATTEMPT_BUDGET_MS) {
             throw validationErr;
@@ -141,7 +173,7 @@ async function generateAndValidateWithProvider(provider, payload, maxRetries, va
             ...payload,
             userPrompt: `${payload.userPrompt}\n\nCORRECTION REQUIRED: Your previous JSON response failed schema validation (${validationErr.message}). Return ONLY valid JSON matching the required schema with a non-empty "projectTitle" and complete project brief fields.`
         };
-        rawText = await runProviderWithBudget(provider, correctionPayload, Math.min(perProviderTimeoutMs, remainingMs));
+        rawText = await runProviderWithBudget(provider, correctionPayload, Math.min(perProviderTimeoutMs, remainingMs), signal);
         const parsed = validateResponse(rawText);
         return { rawText, parsed };
     }
@@ -157,10 +189,14 @@ async function generateWithFallback(payload, customProviders = null, options = {
     const totalDeadlineMs = options.totalDeadlineMs !== undefined ? options.totalDeadlineMs : env.ai.totalDeadlineMs;
     const deadlineAt = Date.now() + totalDeadlineMs;
     const validateResponse = options.validateResponse;
+    const signal = options.signal || null;
     const requiresVision = Boolean(options.requireVision || (Array.isArray(payload?.images) && payload.images.length > 0));
     const errors = [];
 
     for (const provider of providers) {
+        if (signal?.aborted) {
+            throw createAbortedError();
+        }
         if (Date.now() >= deadlineAt - MIN_ATTEMPT_BUDGET_MS) {
             errors.push({ provider: provider.name, reason: "Skipped: overall deadline reached" });
             break;
@@ -188,7 +224,8 @@ async function generateWithFallback(payload, customProviders = null, options = {
                 maxRetries,
                 validateResponse,
                 deadlineAt,
-                perProviderTimeoutMs
+                perProviderTimeoutMs,
+                signal
             );
             const usedFallback = Boolean(primaryProviderName && provider.name !== primaryProviderName);
             const primaryFailure = usedFallback
@@ -215,7 +252,8 @@ async function generateWithFallback(payload, customProviders = null, options = {
                 provider: provider.name,
                 reason
             });
-            if (err && err.code === "AI_DEADLINE_EXCEEDED") {
+            if (err && (err.code === "AI_DEADLINE_EXCEEDED" || err.code === "REQUEST_ABORTED")) {
+                if (err.code === "REQUEST_ABORTED") throw err;
                 break;
             }
         }

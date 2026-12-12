@@ -5,6 +5,7 @@ const SECRET_VALUE_PATTERNS = [
     /mysqls?:\/\/[^\s"'`]+/gi,
     /gsk_[A-Za-z0-9_-]{10,}/g,
     /AIza[A-Za-z0-9_-]{15,}/g,
+    /xai-[A-Za-z0-9_-]{10,}/g,
     /sb_secret_[A-Za-z0-9_-]{10,}/g,
     /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
     /Bearer\s+[A-Za-z0-9._-]+/gi

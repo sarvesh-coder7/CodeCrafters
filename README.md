@@ -224,17 +224,25 @@ BriefReady uses **MySQL** for persistent production storage (`profiles`, `otp_ch
 
 ---
 
-### Judge Demo Account Provisioning (Evaluators)
+### Judge Demo Account Provisioning & Interactive Flow (Evaluators)
 
-To allow judges to explore BriefReady with one click while keeping email OTP enforced for all ordinary users:
+To allow CrowdCrafters judges to explore BriefReady immediately while keeping two-step email OTP strictly enforced for all ordinary users:
 
-1. Create or configure a dedicated demo user in **Supabase Auth** (`email_confirm: true` and trusted server-side `app_metadata: { "demo_account": true, "role": "demo" }`), or configure `DEMO_ACCOUNT_EMAIL` + `DEMO_ACCOUNT_PASSWORD` in `backend/.env` and run:
+1. Create or configure a dedicated non-admin demo user in **Supabase Auth** (`email_confirm: true` and trusted server-side `app_metadata: { "demo_account": true, "role": "demo" }`) by setting `DEMO_ACCOUNT_EMAIL` + `DEMO_ACCOUNT_PASSWORD` in `backend/.env` and running:
    ```bash
    npm run provision:demo
    ```
-2. Set `DEMO_LOGIN_ENABLED=true` in `backend/.env` (and your hosting environment variables; never commit real credentials).
-3. On `login.html`, BriefReady reveals the **Judge Demo Account** panel displaying the configured demo email/password, copy controls, and a **Try Demo Account** button (`POST /api/auth/demo-login`) that signs in via `HttpOnly` session cookies and seeds isolated sample records (project brief, confirmed source quotes, unclear/missing items, prioritized checklist, and clarification questions).
-4. Demo sessions can edit briefs, review evidence, toggle checklist items, and click **Restore Sample Data** (`POST /api/auth/demo-reset`), while profile identity edits, password changes, and account deletion remain locked (`403 DEMO_ACTION_FORBIDDEN`).
+   *(Never commit real demo passwords to GitHub or use a personal/admin account.)*
+2. Set `DEMO_LOGIN_ENABLED=true` in `backend/.env` and your hosting environment variables (`MYSQL_URL` must also be configured in production).
+3. On `login.html`, BriefReady reads `GET /api/auth/demo-config` and reveals the **Judge Demo Account** panel displaying:
+   - Public demo email & password with individual **Copy** buttons and **Copy Demo Credentials**.
+   - **Try Demo Account** (`POST /api/auth/demo-login`, rate-limited at `15` attempts per `15m` per IP) which verifies `email_confirm` and `app_metadata.demo_account`, sets secure `HttpOnly` session cookies without exposing tokens to browser JavaScript, and opens the isolated **BrightCare Dental Appointment Portal (Sample Review)** project.
+4. Inside the interactive workspace, judges can:
+   - Inspect original client conversation notes, verified source quotes, and `Original AI Comparison`.
+   - Edit the project brief inline, modify/add checklist tasks, change task priorities (`high`/`medium`/`low`), mark tasks completed, copy clarification questions, and export the formatted PDF report.
+   - Refresh the browser to confirm edits persist, or click **Restore Sample Data** (`POST /api/auth/demo-reset`) to restore the original sample state on demand (no automatic destructive resets across active sessions).
+5. **Demo Safety Controls:** The demo account has zero admin privileges, is isolated by `user_id`, and blocks profile/password/role edits and account deletion (`403 DEMO_ACTION_FORBIDDEN`). Ordinary users still go through mandatory email OTP on `/api/auth/login`.
+6. Run `npm run smoke:demo` to verify the complete Judge Demo browser flow locally (mocked Auth + SQLite test harness).
 
 ---
 

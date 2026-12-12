@@ -290,7 +290,15 @@ test("Judge Demo Account: config visibility, verified-metadata login, OTP preser
         const restoredJson = await restoredHistory.json();
         assert.match(restoredJson.item.projectTitle, /BrightCare Dental/);
 
-        // 10. Ordinary login STILL enforces OTP verification!
+        // 10. Ordinary login STILL enforces OTP verification, and demo account cannot be used to spam OTP on /login!
+        const demoViaNormalLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: demoEmail, password: demoPassword })
+        });
+        assert.equal(demoViaNormalLoginRes.status, 403);
+        assert.equal(otpSentCount, 0, "Regular /login must not send OTP emails for the public demo account");
+
         const ordinaryLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },

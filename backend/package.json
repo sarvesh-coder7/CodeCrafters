@@ -9,7 +9,7 @@
     "dev": "node --watch src/server.js",
     "migrate": "node scripts/migrate.js",
     "provision:demo": "node scripts/provision-demo.js",
-    "test": "node --test tests/aiProviderManager.test.js tests/providerFallback.test.js tests/requirementAnalyzer.test.js tests/sourceEvidence.test.js tests/improvement1GeminiBrief.test.js tests/improvement2Checklist.test.js tests/improvement3ValidationEditing.test.js tests/attachmentAndAiReliability.test.js tests/reportExportFlow.test.mjs tests/databasePersistence.test.js tests/authProfileReliability.test.js tests/judgeDemoAccount.test.js tests/security.test.js tests/reliability.test.js tests/api.test.js tests/otpAuth.test.js tests/chatHistory.test.js tests/e2e.test.js",
+    "test": "node --test tests/aiProviderManager.test.js tests/providerFallback.test.js tests/requirementAnalyzer.test.js tests/sourceEvidence.test.js tests/improvement1GeminiBrief.test.js tests/improvement2Checklist.test.js tests/improvement3ValidationEditing.test.js tests/attachmentAndAiReliability.test.js tests/reportExportFlow.test.mjs tests/databasePersistence.test.js tests/authProfileReliability.test.js tests/judgeDemoAccount.test.js tests/security.test.js tests/reliability.test.js tests/observability.test.js tests/api.test.js tests/otpAuth.test.js tests/chatHistory.test.js tests/e2e.test.js",
     "test:mysql": "node --test tests/mysqlIntegration.test.js",
     "test:auth": "node --test tests/liveAuthIntegration.test.js"
   },

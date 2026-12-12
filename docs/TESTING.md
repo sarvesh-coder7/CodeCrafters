@@ -13,7 +13,7 @@ npm run lint
 # 2. Build Vite frontend production bundle (dist/)
 npm run build
 
-# 3. Full automated suite (18 files, 94 tests: 93 core Round 3 tests + 1 Judge Demo suite; uses mocks & test SQLite)
+# 3. Full automated suite (19 files, 98 tests: core Round 3 tests, Judge Demo & Observability; uses mocks & test SQLite)
 npm test
 
 # 4. Live Supabase Auth integration check (requires configured Supabase Auth env vars)
@@ -22,13 +22,14 @@ npm run test:auth
 # 5. Live MySQL database & migration integration check (requires MYSQL_URL)
 npm run test:mysql
 
-# 6. Headless Chromium browser smoke suite against dist/ (13 end-to-end checks; mocked AI/Auth/SMTP)
+# 6. Headless Edge/Chromium browser smoke suites against frontend/ & API (mocked AI/Auth/SMTP)
 npm run smoke:browser
+npm run smoke:demo
 ```
 
 ---
 
-## 2. Automated Suite Breakdown (94 Tests Across 18 Files)
+## 2. Automated Suite Breakdown (98 Tests Across 19 Files)
 
 | Suite File | Focus Areas Covered |
 | :--- | :--- |
@@ -46,6 +47,7 @@ npm run smoke:browser
 | [judgeDemoAccount.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/judgeDemoAccount.test.js) | Demo config visibility, verified-metadata login, ordinary OTP preservation, 403 identity/delete locks, seeding/reset, isolation, HTTP 429 rate limit |
 | [security.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/security.test.js) | Secret redaction, Helmet CSP (`script-src 'self'`), CSRF origin check, upload magic-byte spoofing |
 | [reliability.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/reliability.test.js) | `/api/health/ready`, idempotency conflict/retry cleanup, NDJSON stage streaming + error redaction |
+| [observability.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/observability.test.js) | `X-Request-Id` telemetry, privacy-safe user refs, `504` AI deadlines, `AbortSignal` cancellation, sanitized `503` health |
 | [api.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/api.test.js) | Route auth guards, `/api/health`, 404 JSON, frontend HTML serving |
 | [otpAuth.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/otpAuth.test.js) | Scrypt OTP hashing + timing-safe comparison, AES-256-GCM sealing, single-use consumption, resend cooldown |
 | [chatHistory.test.js](file:///c:/PROJECTS/CodeCrafters/CodeCrafters/backend/tests/chatHistory.test.js) | Conversation CRUD, invalid UUID rejection, user ownership |
@@ -59,9 +61,9 @@ npm run smoke:browser
 | :--- | :--- | :--- |
 | `npm run lint` | **Passed** (exit `0`) | **Local syntax check:** All core frontend & backend entrypoints checked |
 | `npm run build` | **Passed** (exit `0`) | **Local bundle build:** Vite bundled `213 modules` into `dist/` |
-| `npm test` | **Passed** (`94/94`, `0` fail, `0` skipped) | **Tested with mocks & test `node:sqlite`:** 93 Round 3 core tests + `judgeDemoAccount.test.js`. Does **not** prove live Gemini API or live MySQL connectivity. |
-| `npm run smoke:browser` | **Passed** (`13/13`) | **Tested with mocks (Chromium CDP):** End-to-end UI checks against compiled `dist/` |
-| Judge Demo Browser E2E | **Passed** (`JUDGE_DEMO_BROWSER_PASS`) | **Tested with mocks (Chromium CDP):** Demo login panel, workspace auto-open, edit/refresh/restore, profile locks, logout |
+| `npm test` | **Passed** (`98/98`, `0` fail, `0` skipped) | **Tested with mocks & test `node:sqlite`:** 19 suites including `judgeDemoAccount.test.js` & `observability.test.js`. Does **not** prove live Gemini API or live MySQL connectivity. |
+| `npm run smoke:browser` | **Passed** (`13/13`) | **Tested with mocks (Edge CDP):** End-to-end UI checks |
+| `npm run smoke:demo` | **Passed** (`8/8`) | **Tested with mocks (Edge CDP):** Judge Demo panel, one-click login, BrightCare edit/priority/completion/PDF/refresh/restore, profile locks |
 | `npm run test:auth` | **Passed** (`1/1`) | **Tested against real external service:** Verified live Supabase Auth sign-up, verification, and user cleanup |
 | `npm run migrate` / `npm run test:mysql` | **Blocked** (exit `1`) | **Blocked:** `MYSQL_URL` is not configured in `.env` / environment |
 | Live Gemini API Key Probe | **Blocked** (`HTTP 400`) | **Blocked:** Configured `GEMINI_API_KEY` fails Google API key check (`API key not valid`) |

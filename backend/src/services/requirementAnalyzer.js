@@ -251,6 +251,7 @@ async function analyzeRequirements({ conversation, documents = [], images = [] }
     });
     const providerOptions = {
         ...(options.providerOptions || {}),
+        ...(options.signal ? { signal: options.signal } : {}),
         validateResponse
     };
 

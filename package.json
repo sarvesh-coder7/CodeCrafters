@@ -15,6 +15,7 @@
     "migrate": "npm --prefix backend run migrate",
     "provision:demo": "npm --prefix backend run provision:demo",
     "smoke:browser": "node scripts/browser-smoke.mjs",
+    "smoke:demo": "node scripts/demo-browser-smoke.mjs",
     "lint": "node --check frontend/js/script.js && node --check frontend/js/services/brief-report-export.js && node --check backend/src/server.js && node --check backend/src/app.js",
     "start": "npm --prefix backend start"
   },

@@ -31,6 +31,7 @@ async function main() {
     const existing = await findUserByEmail(env.demo.email);
     const metadataPayload = {
         full_name: "Judge Demo Account",
+        phone: "",
         otp_verified: true
     };
     const appMetadataPayload = {

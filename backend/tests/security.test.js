@@ -57,10 +57,11 @@ test("Public Supabase client never falls back to SUPABASE_SECRET_KEY", () => {
 
 test("Logger redacts API keys, JWTs, Bearer tokens, passwords, OTPs, and cookies", () => {
     const redactedText = logger.redactString(
-        "Failed with gsk_1234567890abcdef AIzaSyDummyKey1234567890 sb_secret_abcdefghijkl Bearer my.secret.token"
+        "Failed with gsk_1234567890abcdef AIzaSyDummyKey1234567890 xai-dummykey1234567890 sb_secret_abcdefghijkl Bearer my.secret.token"
     );
     assert.equal(redactedText.includes("gsk_"), false);
     assert.equal(redactedText.includes("AIza"), false);
+    assert.equal(redactedText.includes("xai-"), false);
     assert.equal(redactedText.includes("sb_secret_"), false);
     assert.equal(redactedText.includes("my.secret.token"), false);
 
