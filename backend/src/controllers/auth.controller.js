@@ -300,7 +300,7 @@ async function verifyRegistrationOtp(req, res, next) {
                 phone: meta.phone || ""
             });
         } catch (profileErr) {
-            logger.warn("[mysql] Profile sync failed", profileErr.message);
+            logger.warn("[profile] Profile sync failed", profileErr.message);
         }
 
         if (verified.sealedSession) {
@@ -497,7 +497,7 @@ async function verifyLoginOtp(req, res, next) {
         });
 
         try {
-            const existingProfile = await profileService.getProfileByUserId(data.user.id);
+            const existingProfile = await profileService.getProfileByUserId(data.user.id, sessionPayload.accessToken);
             if (!existingProfile) {
                 const loginMeta = data.user.user_metadata || {};
                 await profileService.upsertProfile({
@@ -505,10 +505,10 @@ async function verifyLoginOtp(req, res, next) {
                     email: data.user.email || email,
                     full_name: loginMeta.full_name || loginMeta.name || "",
                     phone: loginMeta.phone || ""
-                });
+                }, sessionPayload.accessToken);
             }
         } catch (profileErr) {
-            logger.warn("[mysql] Login profile sync warning", profileErr.message);
+            logger.warn("[profile] Login profile sync warning", profileErr.message);
         }
 
         const formattedUser = formatSupabaseUser(data.user);
@@ -578,7 +578,7 @@ async function resendLoginOtp(req, res, next) {
 async function me(req, res, next) {
     try {
         const baseUser = formatSupabaseUser(req.supabaseUser);
-        const profile = await profileService.getProfileByUserId(req.user.id).catch(() => null);
+        const profile = await profileService.getProfileByUserId(req.user.id, req.accessToken).catch(() => null);
         const formattedUser = profile
             ? {
                 ...baseUser,
@@ -713,12 +713,12 @@ async function demoLogin(req, res, next) {
                 email: data.user.email || env.demo.email,
                 full_name: meta.full_name || meta.name || "Judge Demo Account",
                 phone: meta.phone || ""
-            });
+            }, data.session.access_token);
         } catch (profileErr) {
-            logger.warn("[mysql] Demo profile sync warning", profileErr.message);
+            logger.warn("[profile] Demo profile sync warning", profileErr.message);
         }
 
-        const seedStatus = await demoService.ensureDemoWorkspaceSeeded(data.user.id);
+        const seedStatus = await demoService.ensureDemoWorkspaceSeeded(data.user.id, data.session.access_token);
 
         setSessionCookies(req, res, data.session);
 
@@ -764,7 +764,7 @@ async function resetDemoWorkspace(req, res, next) {
             });
         }
 
-        const restored = await demoService.resetDemoWorkspace(req.user.id);
+        const restored = await demoService.resetDemoWorkspace(req.user.id, req.accessToken);
         return sendSuccess(res, {
             message: "Original demonstration workspace restored.",
             data: restored,

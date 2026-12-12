@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const db = require("../config/database");
+const { getUserOrAdminClient, classifySupabaseError } = require("../config/supabase");
 const { formatAnalysisBrief } = require("../utils/briefFormatter");
 const {
     normalizeTitleKey,
@@ -7,7 +8,7 @@ const {
     calculateChecklistProgress
 } = require("../utils/checklistUtils");
 const { detectMaterialRequirementEdit } = require("../utils/sourceEvidence");
-const { generateConversationTitle, syncEditedBriefToConversation } = require("./chatService");
+const { generateConversationTitle } = require("./chatService");
 
 function parseAttachmentNames(raw) {
     return db.parseJsonColumn(raw, []);
@@ -52,43 +53,23 @@ function hydrateAnalysisWithChecklist(rawAnalysis, checklistRows = []) {
     };
 }
 
-async function syncChecklistRowsMysql(tx, analysisId, userId, checklist = []) {
-    await tx.query(
-        "DELETE FROM checklist_items WHERE analysis_id = ? AND user_id = ?",
-        [String(analysisId), String(userId)]
-    );
-
-    if (!Array.isArray(checklist) || checklist.length === 0) return;
-
-    const placeholders = [];
-    const params = [];
-    checklist.forEach((rawItem, idx) => {
-        const item = normalizeChecklistItem(rawItem, idx);
-        placeholders.push("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        params.push(
-            String(item.id),
-            String(analysisId),
-            String(userId),
-            String(item.title).slice(0, 255),
-            String(item.description || ""),
-            item.category,
-            item.priority,
-            item.status,
-            item.sourceRequirementId ? String(item.sourceRequirementId).slice(0, 64) : null,
-            String(item.reason || "").slice(0, 500),
-            item.isManual ? 1 : 0,
-            item.isNew ? 1 : 0,
-            idx
-        );
-    });
-
-    await tx.query(
-        `INSERT INTO checklist_items (
-            id, analysis_id, user_id, title, description, category, priority, status,
-            source_requirement_id, reason, is_manual, is_new, sort_order
-        ) VALUES ${placeholders.join(", ")}`,
-        params
-    );
+function buildChecklistPayload(checklist = []) {
+    if (!Array.isArray(checklist) || checklist.length === 0) return [];
+    return checklist
+        .map((rawItem, idx) => normalizeChecklistItem(rawItem, idx))
+        .filter(Boolean)
+        .map((item) => ({
+            id: String(item.id),
+            title: String(item.title).slice(0, 255),
+            description: String(item.description || ""),
+            category: item.category,
+            priority: item.priority,
+            status: item.status,
+            sourceRequirementId: item.sourceRequirementId ? String(item.sourceRequirementId).slice(0, 64) : null,
+            reason: String(item.reason || "").slice(0, 500),
+            isManual: Boolean(item.isManual),
+            isNew: Boolean(item.isNew)
+        }));
 }
 
 function syncChecklistRowsSqlite(analysisId, userId, checklist = []) {
@@ -126,6 +107,7 @@ function syncChecklistRowsSqlite(analysisId, userId, checklist = []) {
 }
 
 async function saveAnalysis({
+    accessToken = null,
     userId,
     conversationId = null,
     conversation = "",
@@ -138,35 +120,27 @@ async function saveAnalysis({
     const projectTitle = String(analysis?.projectTitle || "Untitled Project Brief").slice(0, 255);
     const checklist = Array.isArray(analysis?.checklist) ? analysis.checklist : [];
 
-    if (mode === "mysql") {
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
         const analysisId = analysis?.analysisId ? String(analysis.analysisId) : crypto.randomUUID();
-        const serializedAttachments = JSON.stringify(attachmentNames || []);
-        const serializedSnapshot = analysis?.originalSnapshot ? JSON.stringify(analysis.originalSnapshot) : null;
-        const serializedResult = JSON.stringify(analysis || {});
+        const { data, error } = await client.rpc("save_analysis_tx", {
+            p_user_id: String(userId),
+            p_conversation_id: conversationId ? String(conversationId) : null,
+            p_project_title: projectTitle,
+            p_conversation_preview: preview,
+            p_attachment_names: Array.isArray(attachmentNames) ? attachmentNames : [],
+            p_original_snapshot: analysis?.originalSnapshot || null,
+            p_result_json: analysis || {},
+            p_brief_edited: Boolean(analysis?.briefEdited),
+            p_provider_used: providerUsed || "",
+            p_checklist_items: buildChecklistPayload(checklist),
+            p_analysis_id: analysisId
+        });
 
-        await db.withTransaction(async (tx) => {
-            await tx.query(
-                `INSERT INTO brief_analyses (
-                    id, user_id, conversation_id, project_title, conversation_preview,
-                    attachment_names, original_snapshot, result_json, brief_edited, provider_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [
-                    analysisId,
-                    String(userId),
-                    conversationId ? String(conversationId) : null,
-                    projectTitle,
-                    preview,
-                    serializedAttachments,
-                    serializedSnapshot,
-                    serializedResult,
-                    analysis?.briefEdited ? 1 : 0,
-                    providerUsed || ""
-                ]
-            );
-            await syncChecklistRowsMysql(tx, analysisId, userId, checklist);
-        }, { resourceName: "brief_analyses" });
-
-        return analysisId;
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
+        return data || analysisId;
     }
 
     const result = db.prepare(`
@@ -188,6 +162,7 @@ async function saveAnalysis({
 }
 
 async function saveAnalysisWithChatExchange({
+    accessToken = null,
     userId,
     conversationId = null,
     conversation = "",
@@ -202,99 +177,53 @@ async function saveAnalysisWithChatExchange({
     const preview = String(conversation || "").trim().slice(0, 200);
     const projectTitle = String(analysis?.projectTitle || "Untitled Project Brief").slice(0, 255);
     const checklist = Array.isArray(analysis?.checklist) ? analysis.checklist : [];
-    const serializedAttachments = JSON.stringify(Array.isArray(attachmentNames) ? attachmentNames : []);
-    const serializedSnapshot = analysis?.originalSnapshot ? JSON.stringify(analysis.originalSnapshot) : null;
+    const normalizedAttachments = Array.isArray(attachmentNames) ? attachmentNames : [];
+    const serializedAttachments = JSON.stringify(normalizedAttachments);
     const serializedResult = JSON.stringify(analysis || {});
-    const userDisplayContent = conversation || (attachmentNames.length ? `Uploaded files: ${attachmentNames.join(", ")}` : "Project requirements");
+    const userDisplayContent = conversation || (normalizedAttachments.length ? `Uploaded files: ${normalizedAttachments.join(", ")}` : "Project requirements");
 
-    if (mode === "mysql") {
-        return db.withTransaction(async (tx) => {
-            let activeConvId = conversationId ? String(conversationId) : null;
-            let activeConvTitle = null;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const analysisId = crypto.randomUUID();
+        const convTitle = generateConversationTitle(projectTitle || conversation, normalizedAttachments);
+        const assistantPayload = {
+            analysisId,
+            providerUsed,
+            primaryProvider,
+            usedFallback,
+            ...(fallbackNotice ? { fallbackNotice } : {}),
+            ...analysis
+        };
 
-            if (activeConvId) {
-                const convRows = await tx.query(
-                    `SELECT id, title
-                     FROM chat_conversations
-                     WHERE id = ? AND user_id = ?
-                     LIMIT 1
-                     FOR UPDATE`,
-                    [activeConvId, String(userId)]
-                );
-                if (!convRows.length) {
-                    const err = new Error("Conversation not found or access denied.");
-                    err.statusCode = 404;
-                    throw err;
-                }
-                activeConvTitle = convRows[0].title;
-            } else {
-                activeConvId = crypto.randomUUID();
-                activeConvTitle = generateConversationTitle(projectTitle || conversation, attachmentNames);
-                await tx.query(
-                    `INSERT INTO chat_conversations (id, user_id, title)
-                     VALUES (?, ?, ?)`,
-                    [activeConvId, String(userId), activeConvTitle]
-                );
+        const { data, error } = await client.rpc("save_analysis_with_chat_exchange_tx", {
+            p_user_id: String(userId),
+            p_conversation_id: conversationId ? String(conversationId) : null,
+            p_conversation_title: convTitle,
+            p_project_title: projectTitle,
+            p_conversation_preview: preview,
+            p_attachment_names: normalizedAttachments,
+            p_original_snapshot: analysis?.originalSnapshot || null,
+            p_result_json: analysis || {},
+            p_brief_edited: Boolean(analysis?.briefEdited),
+            p_provider_used: providerUsed || "",
+            p_user_message_content: userDisplayContent,
+            p_assistant_payload: assistantPayload,
+            p_checklist_items: buildChecklistPayload(checklist),
+            p_analysis_id: analysisId
+        });
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
+
+        const row = Array.isArray(data) ? data[0] : data;
+        return {
+            analysisId: row.analysis_id,
+            conversation: {
+                id: row.conversation_id,
+                title: row.conversation_title
             }
-
-            const analysisId = crypto.randomUUID();
-            await tx.query(
-                `INSERT INTO brief_analyses (
-                    id, user_id, conversation_id, project_title, conversation_preview,
-                    attachment_names, original_snapshot, result_json, brief_edited, provider_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [
-                    analysisId,
-                    String(userId),
-                    activeConvId,
-                    projectTitle,
-                    preview,
-                    serializedAttachments,
-                    serializedSnapshot,
-                    serializedResult,
-                    analysis?.briefEdited ? 1 : 0,
-                    providerUsed || ""
-                ]
-            );
-
-            await syncChecklistRowsMysql(tx, analysisId, userId, checklist);
-
-            const assistantPayload = {
-                analysisId,
-                providerUsed,
-                primaryProvider,
-                usedFallback,
-                ...(fallbackNotice ? { fallbackNotice } : {}),
-                ...analysis
-            };
-
-            const userMsgId = crypto.randomUUID();
-            const assistantMsgId = crypto.randomUUID();
-            const userTime = new Date();
-            const assistantTime = new Date(userTime.getTime() + 1);
-
-            await tx.query(
-                `INSERT INTO chat_messages (id, conversation_id, user_id, role, content, attachment_names, analysis_id, created_at)
-                 VALUES (?, ?, ?, 'user', ?, ?, NULL, ?), (?, ?, ?, 'assistant', ?, ?, ?, ?)`,
-                [
-                    userMsgId, activeConvId, String(userId), userDisplayContent, serializedAttachments, userTime,
-                    assistantMsgId, activeConvId, String(userId), JSON.stringify(assistantPayload), serializedAttachments, analysisId, assistantTime
-                ]
-            );
-
-            await tx.query(
-                `UPDATE chat_conversations SET updated_at = ? WHERE id = ? AND user_id = ?`,
-                [assistantTime, activeConvId, String(userId)]
-            );
-
-            return {
-                analysisId,
-                conversation: {
-                    id: activeConvId,
-                    title: activeConvTitle
-                }
-            };
-        }, { resourceName: "brief_analyses" });
+        };
     }
 
     // SQLite test-only transaction
@@ -338,18 +267,24 @@ async function saveAnalysisWithChatExchange({
     }
 }
 
-async function linkAnalysisToConversation({ userId, analysisId, conversationId }) {
+async function linkAnalysisToConversation({ accessToken = null, userId, analysisId, conversationId }) {
     if (!analysisId || !conversationId) return;
     const mode = db.getDatabaseMode();
 
-    if (mode === "mysql") {
-        await db.query(
-            `UPDATE brief_analyses
-             SET conversation_id = ?, updated_at = CURRENT_TIMESTAMP(3)
-             WHERE id = ? AND user_id = ?`,
-            [String(conversationId), String(analysisId), String(userId)],
-            { resourceName: "brief_analyses" }
-        );
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { error } = await client
+            .from("brief_analyses")
+            .update({
+                conversation_id: String(conversationId),
+                updated_at: new Date().toISOString()
+            })
+            .eq("id", String(analysisId))
+            .eq("user_id", String(userId));
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
         return;
     }
 
@@ -362,19 +297,22 @@ async function linkAnalysisToConversation({ userId, analysisId, conversationId }
     }
 }
 
-async function getUserAnalyses({ userId } = {}) {
+async function getUserAnalyses({ accessToken = null, userId } = {}) {
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const rows = await db.query(
-            `SELECT id, conversation_id, project_title, conversation_preview, attachment_names, provider_used, created_at, updated_at
-             FROM brief_analyses
-             WHERE user_id = ?
-             ORDER BY created_at DESC`,
-            [String(userId)],
-            { resourceName: "brief_analyses" }
-        );
-        return rows.map((row) => ({
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("brief_analyses")
+            .select("id, conversation_id, project_title, conversation_preview, attachment_names, provider_used, created_at, updated_at")
+            .eq("user_id", String(userId))
+            .order("created_at", { ascending: false });
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
+
+        return (data || []).map((row) => ({
             id: row.id,
             conversationId: row.conversation_id || null,
             projectTitle: row.project_title,
@@ -404,35 +342,39 @@ async function getUserAnalyses({ userId } = {}) {
     }));
 }
 
-async function getUserAnalysisById({ userId, analysisId }) {
+async function getUserAnalysisById({ accessToken = null, userId, analysisId }) {
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const rows = await db.query(
-            `SELECT id, user_id, conversation_id, project_title, conversation_preview,
-                    attachment_names, original_snapshot, result_json, brief_edited, provider_used, created_at, updated_at
-             FROM brief_analyses
-             WHERE id = ? AND user_id = ?
-             LIMIT 1`,
-            [String(analysisId), String(userId)],
-            { resourceName: "brief_analyses" }
-        );
-        const row = rows[0];
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data: row, error } = await client
+            .from("brief_analyses")
+            .select("id, user_id, conversation_id, project_title, conversation_preview, attachment_names, original_snapshot, result_json, brief_edited, provider_used, created_at, updated_at")
+            .eq("id", String(analysisId))
+            .eq("user_id", String(userId))
+            .maybeSingle();
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
         if (!row) return null;
 
-        const checklistRows = await db.query(
-            `SELECT id, title, description, category, priority, status, source_requirement_id, reason, is_manual, is_new
-             FROM checklist_items
-             WHERE analysis_id = ? AND user_id = ?
-             ORDER BY sort_order ASC`,
-            [String(analysisId), String(userId)],
-            { resourceName: "checklist_items" }
-        );
+        const { data: checklistRows, error: chkErr } = await client
+            .from("checklist_items")
+            .select("id, title, description, category, priority, status, source_requirement_id, reason, is_manual, is_new")
+            .eq("analysis_id", String(analysisId))
+            .eq("user_id", String(userId))
+            .order("sort_order", { ascending: true });
+
+        if (chkErr) {
+            throw classifySupabaseError(chkErr, "checklist_items");
+        }
 
         const parsedResult = parseResultJson(row.result_json);
-        const hydrated = parsedResult?.checklistCustomized && checklistRows.length === 0
+        const safeChecklistRows = checklistRows || [];
+        const hydrated = parsedResult?.checklistCustomized && safeChecklistRows.length === 0
             ? { ...parsedResult, checklist: [], checklistProgress: calculateChecklistProgress([]) }
-            : hydrateAnalysisWithChecklist(parsedResult, checklistRows);
+            : hydrateAnalysisWithChecklist(parsedResult, safeChecklistRows);
 
         if (row.original_snapshot && !hydrated.originalSnapshot) {
             hydrated.originalSnapshot = db.parseJsonColumn(row.original_snapshot, null);
@@ -483,32 +425,46 @@ async function getUserAnalysisById({ userId, analysisId }) {
     };
 }
 
-async function getLatestAnalysisByConversation({ userId, conversationId }) {
+async function getLatestAnalysisByConversation({ accessToken = null, userId, conversationId }) {
     if (!conversationId) return null;
     const mode = db.getDatabaseMode();
 
-    if (mode === "mysql") {
-        const rows = await db.query(
-            `SELECT id, user_id, conversation_id, project_title, conversation_preview,
-                    attachment_names, original_snapshot, result_json, brief_edited, provider_used, created_at, updated_at
-             FROM brief_analyses
-             WHERE conversation_id = ? AND user_id = ?
-             ORDER BY created_at DESC
-             LIMIT 1`,
-            [String(conversationId), String(userId)],
-            { resourceName: "brief_analyses" }
-        );
-        const row = rows[0];
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data: row, error } = await client
+            .from("brief_analyses")
+            .select("id, user_id, conversation_id, project_title, conversation_preview, attachment_names, original_snapshot, result_json, brief_edited, provider_used, created_at, updated_at")
+            .eq("conversation_id", String(conversationId))
+            .eq("user_id", String(userId))
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
         if (!row) return null;
 
-        const checklistRows = await db.query(
-            `SELECT id, title, description, category, priority, status, source_requirement_id, reason, is_manual, is_new
-             FROM checklist_items
-             WHERE analysis_id = ? AND user_id = ?
-             ORDER BY sort_order ASC`,
-            [String(row.id), String(userId)],
-            { resourceName: "checklist_items" }
-        );
+        const { data: checklistRows, error: chkErr } = await client
+            .from("checklist_items")
+            .select("id, title, description, category, priority, status, source_requirement_id, reason, is_manual, is_new")
+            .eq("analysis_id", String(row.id))
+            .eq("user_id", String(userId))
+            .order("sort_order", { ascending: true });
+
+        if (chkErr) {
+            throw classifySupabaseError(chkErr, "checklist_items");
+        }
+
+        const parsedResult = parseResultJson(row.result_json);
+        const safeChecklistRows = checklistRows || [];
+        const hydrated = parsedResult?.checklistCustomized && safeChecklistRows.length === 0
+            ? { ...parsedResult, checklist: [], checklistProgress: calculateChecklistProgress([]) }
+            : hydrateAnalysisWithChecklist(parsedResult, safeChecklistRows);
+
+        if (row.original_snapshot && !hydrated.originalSnapshot) {
+            hydrated.originalSnapshot = db.parseJsonColumn(row.original_snapshot, null);
+        }
 
         return {
             id: row.id,
@@ -519,7 +475,7 @@ async function getLatestAnalysisByConversation({ userId, conversationId }) {
             providerUsed: row.provider_used,
             createdAt: toIsoString(row.created_at),
             updatedAt: toIsoString(row.updated_at),
-            analysis: hydrateAnalysisWithChecklist(row.result_json, checklistRows)
+            analysis: hydrated
         };
     }
 
@@ -547,56 +503,60 @@ async function getLatestAnalysisByConversation({ userId, conversationId }) {
     return null;
 }
 
-async function persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis }) {
+async function persistUpdatedAnalysisResult({ accessToken = null, userId, analysisId, existing, updatedAnalysis }) {
     const mode = db.requirePersistentDatabase();
     const checklist = Array.isArray(updatedAnalysis?.checklist) ? updatedAnalysis.checklist : [];
 
-    if (mode === "mysql") {
-        const updatedRow = await db.withTransaction(async (tx) => {
-            const res = await tx.query(
-                `UPDATE brief_analyses
-                 SET project_title = ?,
-                     original_snapshot = COALESCE(original_snapshot, ?),
-                     result_json = ?,
-                     brief_edited = ?,
-                     updated_at = CURRENT_TIMESTAMP(3)
-                 WHERE id = ? AND user_id = ?`,
-                [
-                    String(updatedAnalysis.projectTitle).slice(0, 255),
-                    updatedAnalysis.originalSnapshot ? JSON.stringify(updatedAnalysis.originalSnapshot) : null,
-                    JSON.stringify(updatedAnalysis),
-                    updatedAnalysis.briefEdited ? 1 : 0,
-                    String(analysisId),
-                    String(userId)
-                ]
-            );
-            if (Number(res?.affectedRows || 0) === 0) {
-                return null;
-            }
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const checklistPayload = buildChecklistPayload(checklist);
 
-            await syncChecklistRowsMysql(tx, analysisId, userId, checklist);
+        const { data, error } = await client.rpc("persist_updated_analysis_tx", {
+            p_user_id: String(userId),
+            p_analysis_id: String(analysisId),
+            p_project_title: String(updatedAnalysis.projectTitle).slice(0, 255),
+            p_original_snapshot: updatedAnalysis.originalSnapshot || null,
+            p_result_json: updatedAnalysis,
+            p_brief_edited: Boolean(updatedAnalysis.briefEdited),
+            p_checklist_items: checklistPayload,
+            p_sync_chat: Boolean(existing?.conversationId)
+        });
 
-            if (existing?.conversationId) {
-                await syncEditedBriefToConversation({
-                    userId,
-                    conversationId: existing.conversationId,
-                    analysisId,
-                    updatedAnalysis,
-                    tx
-                });
-            }
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
 
-            const rows = await tx.query(
-                `SELECT id, conversation_id, project_title, conversation_preview, attachment_names, provider_used, created_at, updated_at
-                 FROM brief_analyses
-                 WHERE id = ? AND user_id = ?
-                 LIMIT 1`,
-                [String(analysisId), String(userId)]
-            );
-            return rows[0] || null;
-        }, { resourceName: "brief_analyses" });
-
+        const updatedRow = Array.isArray(data) ? data[0] : data;
         if (!updatedRow) return null;
+
+        // Prune any checklist items removed in this update
+        const keepIds = new Set(checklistPayload.map((it) => String(it.id)));
+        const { data: existingIdsRows, error: listIdsErr } = await client
+            .from("checklist_items")
+            .select("id")
+            .eq("analysis_id", String(analysisId))
+            .eq("user_id", String(userId));
+
+        if (listIdsErr) {
+            throw classifySupabaseError(listIdsErr, "checklist_items");
+        }
+
+        const removedIds = (existingIdsRows || [])
+            .map((r) => String(r.id))
+            .filter((id) => !keepIds.has(id));
+
+        if (removedIds.length > 0) {
+            const { error: delErr } = await client
+                .from("checklist_items")
+                .delete()
+                .eq("analysis_id", String(analysisId))
+                .eq("user_id", String(userId))
+                .in("id", removedIds);
+
+            if (delErr) {
+                throw classifySupabaseError(delErr, "checklist_items");
+            }
+        }
 
         return {
             id: updatedRow.id,
@@ -652,8 +612,8 @@ function ensureOriginalSnapshot(currentAnalysis = {}, fallbackTitle = "") {
     };
 }
 
-async function updateUserAnalysis({ userId, analysisId, updates = {} }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function updateUserAnalysis({ accessToken = null, userId, analysisId, updates = {} }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -687,11 +647,11 @@ async function updateUserAnalysis({ userId, analysisId, updates = {} }) {
         preserveEmptyChecklist: hasChecklistPatch || Boolean(currentAnalysis.checklistCustomized)
     });
 
-    return persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    return persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
 }
 
-async function addRequirementItem({ userId, analysisId, item = {} }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function addRequirementItem({ accessToken = null, userId, analysisId, item = {} }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -728,12 +688,12 @@ async function addRequirementItem({ userId, analysisId, item = {} }) {
         preserveEmptyChecklist: Boolean(currentAnalysis.checklistCustomized)
     });
 
-    const saved = await persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    const saved = await persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
     return saved ? { item: saved, requirementItem: newItem } : null;
 }
 
-async function updateRequirementItem({ userId, analysisId, reqId, updates = {} }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function updateRequirementItem({ accessToken = null, userId, analysisId, reqId, updates = {} }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -816,12 +776,12 @@ async function updateRequirementItem({ userId, analysisId, reqId, updates = {} }
         preserveEmptyChecklist: Boolean(currentAnalysis.checklistCustomized)
     });
 
-    const saved = await persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    const saved = await persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
     return saved ? { item: saved, requirementItem: updatedEntry } : null;
 }
 
-async function deleteRequirementItem({ userId, analysisId, reqId }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function deleteRequirementItem({ accessToken = null, userId, analysisId, reqId }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -850,11 +810,11 @@ async function deleteRequirementItem({ userId, analysisId, reqId }) {
         preserveEmptyChecklist: Boolean(currentAnalysis.checklistCustomized)
     });
 
-    return persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    return persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
 }
 
-async function addChecklistItem({ userId, analysisId, item = {} }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function addChecklistItem({ accessToken = null, userId, analysisId, item = {} }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -889,12 +849,12 @@ async function addChecklistItem({ userId, analysisId, item = {} }) {
         preserveEmptyChecklist: true
     });
 
-    const saved = await persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    const saved = await persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
     return saved ? { item: saved, checklistItem: newItem } : null;
 }
 
-async function updateChecklistItem({ userId, analysisId, itemId, updates = {} }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function updateChecklistItem({ accessToken = null, userId, analysisId, itemId, updates = {} }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -943,12 +903,12 @@ async function updateChecklistItem({ userId, analysisId, itemId, updates = {} })
         preserveEmptyChecklist: true
     });
 
-    const saved = await persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    const saved = await persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
     return saved ? { item: saved, checklistItem: updatedEntry } : null;
 }
 
-async function deleteChecklistItem({ userId, analysisId, itemId }) {
-    const existing = await getUserAnalysisById({ userId, analysisId });
+async function deleteChecklistItem({ accessToken = null, userId, analysisId, itemId }) {
+    const existing = await getUserAnalysisById({ accessToken, userId, analysisId });
     if (!existing) return null;
 
     const currentAnalysis = existing.analysis && typeof existing.analysis === "object" ? existing.analysis : {};
@@ -976,19 +936,25 @@ async function deleteChecklistItem({ userId, analysisId, itemId }) {
         preserveEmptyChecklist: true
     });
 
-    return persistUpdatedAnalysisResult({ userId, analysisId, existing, updatedAnalysis });
+    return persistUpdatedAnalysisResult({ accessToken, userId, analysisId, existing, updatedAnalysis });
 }
 
-async function deleteUserAnalysis({ userId, analysisId }) {
+async function deleteUserAnalysis({ accessToken = null, userId, analysisId }) {
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const res = await db.query(
-            `DELETE FROM brief_analyses WHERE id = ? AND user_id = ?`,
-            [String(analysisId), String(userId)],
-            { resourceName: "brief_analyses" }
-        );
-        return Number(res?.affectedRows || 0) > 0;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("brief_analyses")
+            .delete()
+            .eq("id", String(analysisId))
+            .eq("user_id", String(userId))
+            .select("id");
+
+        if (error) {
+            throw classifySupabaseError(error, "brief_analyses");
+        }
+        return Array.isArray(data) && data.length > 0;
     }
 
     db.prepare("DELETE FROM checklist_items WHERE analysis_id = ? AND user_id = ?").run(String(analysisId), String(userId));
@@ -1003,16 +969,25 @@ async function deleteUserAnalysis({ userId, analysisId }) {
 async function deleteAllUserRecords(userId) {
     const mode = db.getDatabaseMode();
 
-    if (mode === "mysql") {
-        await db.withTransaction(async (tx) => {
-            await tx.query("DELETE FROM checklist_items WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM brief_analyses WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM chat_messages WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM chat_conversations WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM analysis_idempotency WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM otp_challenges WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM profiles WHERE id = ?", [String(userId)]);
-        }, { resourceName: "user cleanup" });
+    if (mode === "supabase") {
+        const admin = getUserOrAdminClient(null);
+        const uid = String(userId);
+        const tables = [
+            { table: "checklist_items", col: "user_id" },
+            { table: "brief_analyses", col: "user_id" },
+            { table: "chat_messages", col: "user_id" },
+            { table: "chat_conversations", col: "user_id" },
+            { table: "analysis_idempotency", col: "user_id" },
+            { table: "otp_challenges", col: "user_id" },
+            { table: "profiles", col: "id" }
+        ];
+
+        for (const { table, col } of tables) {
+            const { error } = await admin.from(table).delete().eq(col, uid);
+            if (error) {
+                throw classifySupabaseError(error, table);
+            }
+        }
         return;
     }
 

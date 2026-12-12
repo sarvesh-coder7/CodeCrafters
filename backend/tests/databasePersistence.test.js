@@ -9,25 +9,33 @@ process.env.DATABASE_URL = path.resolve(__dirname, "../data/test-db-persistence.
 
 const db = require("../src/config/database");
 const env = require("../src/config/env");
-const mysqlConfig = require("../src/config/mysql");
+const supabaseConfig = require("../src/config/supabase");
 const logger = require("../src/utils/logger");
-const { splitSqlStatements, listMigrationFiles } = require("../src/db/migrator");
 const otpService = require("../src/services/otpService");
 const chatService = require("../src/services/chatService");
 const profileService = require("../src/services/profileService");
 const developerBriefService = require("../src/services/developerBriefService");
 
-test("Production and serverless modes enforce MySQL, reject SQLite fallback, and fail safely when MYSQL_URL is missing", () => {
+test("Production and serverless modes enforce Supabase, reject SQLite/MySQL adapters, and fail safely when Supabase config is missing", () => {
     const origNodeEnv = env.nodeEnv;
     const origVercel = process.env.VERCEL;
-    const origMysqlUrl = process.env.MYSQL_URL;
+    const origUrl = process.env.SUPABASE_URL;
+    const origPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+    const origSec = process.env.SUPABASE_SECRET_KEY;
+    const origEnvUrl = env.supabase.url;
+    const origEnvPub = env.supabase.publishableKey;
+    const origEnvSec = env.supabase.secretKey;
     const origDbAdapter = process.env.DB_ADAPTER;
 
     try {
         env.nodeEnv = "production";
         process.env.VERCEL = "1";
-        delete process.env.MYSQL_URL;
-        env.mysql.url = "";
+        delete process.env.SUPABASE_URL;
+        delete process.env.SUPABASE_PUBLISHABLE_KEY;
+        delete process.env.SUPABASE_SECRET_KEY;
+        env.supabase.url = "";
+        env.supabase.publishableKey = "";
+        env.supabase.secretKey = "";
         delete process.env.DB_ADAPTER;
 
         assert.equal(db.getDatabaseMode(), "unconfigured");
@@ -46,89 +54,92 @@ test("Production and serverless modes enforce MySQL, reject SQLite fallback, and
             (err) => err.statusCode === 503 && err.code === "SQLITE_DISALLOWED_IN_PRODUCTION"
         );
 
+        process.env.DB_ADAPTER = "mysql";
+        assert.throws(
+            () => db.getDatabaseMode(),
+            (err) => err.statusCode === 503 && err.code === "UNSUPPORTED_DB_ADAPTER"
+        );
+
         delete process.env.DB_ADAPTER;
-        process.env.MYSQL_URL = "mysql://appuser:supersecret@db.example.com:3306/briefready";
-        assert.equal(db.getDatabaseMode(), "mysql");
+        process.env.SUPABASE_URL = "https://example.supabase.co";
+        process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
+        process.env.SUPABASE_SECRET_KEY = "sb_secret_test";
+        assert.equal(db.getDatabaseMode(), "supabase");
     } finally {
         env.nodeEnv = origNodeEnv;
         if (origVercel === undefined) delete process.env.VERCEL;
         else process.env.VERCEL = origVercel;
-        if (origMysqlUrl === undefined) delete process.env.MYSQL_URL;
-        else process.env.MYSQL_URL = origMysqlUrl;
-        env.mysql.url = "";
+        if (origUrl === undefined) delete process.env.SUPABASE_URL;
+        else process.env.SUPABASE_URL = origUrl;
+        if (origPub === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+        else process.env.SUPABASE_PUBLISHABLE_KEY = origPub;
+        if (origSec === undefined) delete process.env.SUPABASE_SECRET_KEY;
+        else process.env.SUPABASE_SECRET_KEY = origSec;
+        env.supabase.url = origEnvUrl;
+        env.supabase.publishableKey = origEnvPub;
+        env.supabase.secretKey = origEnvSec;
         if (origDbAdapter === undefined) delete process.env.DB_ADAPTER;
         else process.env.DB_ADAPTER = origDbAdapter;
     }
 });
 
-test("MySQL connection parser configures TLS on remote hosts, serverless pool limits, timeouts, and logger redacts MYSQL_URL", () => {
-    const origVercel = process.env.VERCEL;
-    try {
-        delete process.env.VERCEL;
-        const localOpts = mysqlConfig.parseMysqlConnectionOptions("mysql://root:pass123@127.0.0.1:3306/briefready");
-        assert.equal(localOpts.host, "127.0.0.1");
-        assert.equal(localOpts.port, 3306);
-        assert.equal(localOpts.database, "briefready");
-        assert.equal(localOpts.ssl, undefined);
-        assert.equal(localOpts.connectionLimit, 10);
+test("Supabase forward-only migrations define all 7 tables, RLS policies, atomic RPCs, and safe non-destructive DDL", () => {
+    const migrationsDir = path.resolve(__dirname, "../../supabase/migrations");
+    const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+    assert.ok(files.length >= 3);
 
-        process.env.VERCEL = "1";
-        const remoteOpts = mysqlConfig.parseMysqlConnectionOptions("mysql://user:topsecret@aws.connect.psdb.cloud:3306/briefready?ssl-mode=REQUIRED");
-        assert.equal(remoteOpts.connectionLimit, 5);
-        assert.equal(remoteOpts.maxIdle, 2);
-        assert.ok(remoteOpts.ssl && remoteOpts.ssl.minVersion === "TLSv1.2");
-
-        const redacted = logger.redactString("Connection failed for mysql://admin:UltraSecretPass99@db.prod.internal:3306/briefready");
-        assert.equal(redacted.includes("UltraSecretPass99"), false);
-        assert.match(redacted, /\[REDACTED\]/);
-    } finally {
-        if (origVercel === undefined) delete process.env.VERCEL;
-        else process.env.VERCEL = origVercel;
-    }
-});
-
-test("001_initial_mysql_schema.sql defines all MySQL tables, foreign keys, cascades, indexes, JSON columns, and safe non-destructive DDL", () => {
-    const migrationFiles = listMigrationFiles();
-    assert.ok(migrationFiles.includes("001_initial_mysql_schema.sql"));
-
-    const sqlPath = path.resolve(__dirname, "../migrations/001_initial_mysql_schema.sql");
-    const sql = fs.readFileSync(sqlPath, "utf8");
-    const statements = splitSqlStatements(sql);
-    assert.ok(statements.length >= 7);
+    const combinedSql = files.map((f) => fs.readFileSync(path.join(migrationsDir, f), "utf8")).join("\n");
 
     for (const table of [
-        "profiles",
-        "otp_challenges",
-        "chat_conversations",
-        "chat_messages",
-        "brief_analyses",
-        "checklist_items",
-        "analysis_idempotency"
+        "public.profiles",
+        "public.chat_conversations",
+        "public.chat_messages",
+        "public.brief_analyses",
+        "public.checklist_items",
+        "public.otp_challenges",
+        "public.analysis_idempotency"
     ]) {
-        assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS ${table}`), `Missing CREATE TABLE IF NOT EXISTS ${table}`);
+        assert.ok(combinedSql.includes(table), `Missing table definition or evolution for ${table}`);
     }
 
-    assert.equal(/\bDROP\s+TABLE\b/i.test(sql), false, "Migrations must never drop production tables");
-    assert.ok(sql.includes("FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE"));
-    assert.ok(sql.includes("FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE SET NULL"));
-    assert.ok(sql.includes("FOREIGN KEY (analysis_id) REFERENCES brief_analyses(id) ON DELETE CASCADE"));
-    assert.ok(sql.includes("result_json JSON NOT NULL"));
-    assert.ok(sql.includes("PRIMARY KEY (analysis_id, id)"));
+    for (const fn of [
+        "create_otp_challenge_atomic",
+        "resend_otp_challenge_atomic",
+        "record_failed_otp_attempt",
+        "consume_otp_challenge",
+        "save_analysis_tx",
+        "save_chat_exchange_tx",
+        "save_analysis_with_chat_exchange_tx",
+        "persist_updated_analysis_tx",
+        "begin_analysis_idempotency_tx",
+        "check_supabase_schema_ready"
+    ]) {
+        assert.ok(combinedSql.includes(fn), `Missing RPC function ${fn}`);
+    }
+
+    assert.equal(/\bDROP\s+TABLE\b/i.test(combinedSql), false, "Migrations must never drop production tables");
+    assert.equal(/\bTRUNCATE\b/i.test(combinedSql), false, "Migrations must never truncate production tables");
+    assert.ok(combinedSql.includes("REVOKE ALL ON public.otp_challenges FROM PUBLIC, anon, authenticated"));
 });
 
-test("MySQL error classification cleanly maps missing schema, duplicate keys, and connection failures without exposing credentials", () => {
-    const missingErr = mysqlConfig.classifyMysqlError({ code: "ER_NO_SUCH_TABLE", message: "Table 'briefready.brief_analyses' doesn't exist" }, "brief_analyses");
+test("Supabase error classification and logger redaction protect credentials and map Postgres/PostgREST errors", () => {
+    const missingErr = supabaseConfig.classifySupabaseError({ code: "PGRST205", message: "Could not find the table 'public.brief_analyses'" }, "brief_analyses");
     assert.equal(missingErr.statusCode, 503);
     assert.equal(missingErr.code, "DB_MIGRATION_REQUIRED");
 
-    const dupErr = mysqlConfig.classifyMysqlError({ code: "ER_DUP_ENTRY", message: "Duplicate entry" });
+    const dupErr = supabaseConfig.classifySupabaseError({ code: "23505", message: "duplicate key value violates unique constraint" });
     assert.equal(dupErr.statusCode, 409);
     assert.equal(dupErr.code, "DUPLICATE_RECORD");
 
-    const netErr = mysqlConfig.classifyMysqlError({ code: "ECONNREFUSED", message: "connect ECONNREFUSED 10.0.0.5:3306 mysql://u:secret@h/d" });
+    const netErr = supabaseConfig.classifySupabaseError({ code: "ECONNREFUSED", message: "fetch failed postgresql://u:secret@h/d" });
     assert.equal(netErr.statusCode, 503);
     assert.equal(netErr.code, "DB_CONNECTION_ERROR");
     assert.equal(netErr.message.includes("secret"), false);
+
+    const redacted = logger.redactString("Connection failed for postgresql://admin:UltraSecretPass99@db.example.supabase.co:5432/postgres sb_secret_abcd1234567890");
+    assert.equal(redacted.includes("UltraSecretPass99"), false);
+    assert.equal(redacted.includes("sb_secret_abcd1234567890"), false);
+    assert.match(redacted, /\[REDACTED\]/);
 });
 
 test("Application repositories enforce user isolation, profile/OTP storage, chat & checklist persistence, and cascade deletion", async () => {

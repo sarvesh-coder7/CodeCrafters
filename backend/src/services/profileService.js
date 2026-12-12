@@ -1,4 +1,7 @@
 const db = require("../config/database");
+const { getUserOrAdminClient, classifySupabaseError } = require("../config/supabase");
+
+const PROFILE_COLUMNS = "id, email, full_name, phone, dob, gender, college, department, year_of_study, address, photo, created_at, updated_at";
 
 function mapProfileRow(row) {
     if (!row) return null;
@@ -20,20 +23,22 @@ function mapProfileRow(row) {
     };
 }
 
-async function getProfileByUserId(userId) {
+async function getProfileByUserId(userId, accessToken = null) {
     if (!userId) return null;
     const mode = db.getDatabaseMode();
 
-    if (mode === "mysql") {
-        const rows = await db.query(
-            `SELECT id, email, full_name, phone, dob, gender, college, department, year_of_study, address, photo, created_at, updated_at
-             FROM profiles
-             WHERE id = ?
-             LIMIT 1`,
-            [String(userId)],
-            { resourceName: "profiles" }
-        );
-        return mapProfileRow(rows[0] || null);
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("profiles")
+            .select(PROFILE_COLUMNS)
+            .eq("id", String(userId))
+            .maybeSingle();
+
+        if (error) {
+            throw classifySupabaseError(error, "profiles");
+        }
+        return mapProfileRow(data || null);
     }
 
     if (mode === "sqlite") {
@@ -49,7 +54,7 @@ async function getProfileByUserId(userId) {
     return null;
 }
 
-async function upsertProfile(profile = {}) {
+async function upsertProfile(profile = {}, accessToken = null) {
     const id = String(profile.id || "").trim();
     if (!id) {
         const err = new Error("User ID is required to save profile.");
@@ -72,39 +77,40 @@ async function upsertProfile(profile = {}) {
         photo: String(profile.photo ?? "")
     };
 
-    if (mode === "mysql") {
-        await db.query(
-            `INSERT INTO profiles (
-                id, email, full_name, phone, dob, gender, college, department, year_of_study, address, photo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE
-                email = IF(VALUES(email) <> '', VALUES(email), email),
-                full_name = VALUES(full_name),
-                phone = VALUES(phone),
-                dob = VALUES(dob),
-                gender = VALUES(gender),
-                college = VALUES(college),
-                department = VALUES(department),
-                year_of_study = VALUES(year_of_study),
-                address = VALUES(address),
-                photo = VALUES(photo),
-                updated_at = CURRENT_TIMESTAMP(3)`,
-            [
-                fields.id,
-                fields.email,
-                fields.full_name,
-                fields.phone,
-                fields.dob,
-                fields.gender,
-                fields.college,
-                fields.department,
-                fields.year_of_study,
-                fields.address,
-                fields.photo
-            ],
-            { resourceName: "profiles" }
-        );
-        return getProfileByUserId(id);
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        let emailToPersist = fields.email;
+        if (!emailToPersist) {
+            const existing = await getProfileByUserId(id, accessToken).catch(() => null);
+            emailToPersist = existing?.email || "";
+        }
+
+        const { data, error } = await client
+            .from("profiles")
+            .upsert(
+                {
+                    id: fields.id,
+                    email: emailToPersist,
+                    full_name: fields.full_name,
+                    phone: fields.phone,
+                    dob: fields.dob,
+                    gender: fields.gender,
+                    college: fields.college,
+                    department: fields.department,
+                    year_of_study: fields.year_of_study,
+                    address: fields.address,
+                    photo: fields.photo,
+                    updated_at: new Date().toISOString()
+                },
+                { onConflict: "id" }
+            )
+            .select(PROFILE_COLUMNS)
+            .single();
+
+        if (error) {
+            throw classifySupabaseError(error, "profiles");
+        }
+        return mapProfileRow(data);
     }
 
     db.prepare(`
@@ -139,17 +145,21 @@ async function upsertProfile(profile = {}) {
     return getProfileByUserId(id);
 }
 
-async function deleteProfileByUserId(userId) {
+async function deleteProfileByUserId(userId, accessToken = null) {
     if (!userId) return false;
     const mode = db.getDatabaseMode();
 
-    if (mode === "mysql") {
-        const res = await db.query(
-            "DELETE FROM profiles WHERE id = ?",
-            [String(userId)],
-            { resourceName: "profiles" }
-        );
-        return Number(res?.affectedRows || 0) > 0;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("profiles")
+            .delete()
+            .eq("id", String(userId))
+            .select("id");
+        if (error) {
+            throw classifySupabaseError(error, "profiles");
+        }
+        return Array.isArray(data) && data.length > 0;
     }
 
     if (mode === "sqlite") {

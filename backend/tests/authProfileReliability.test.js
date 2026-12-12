@@ -15,6 +15,7 @@ process.env.SENDER_EMAIL = "sender@example.com";
 process.env.SENDER_NAME = "BriefReady";
 
 const db = require("../src/config/database");
+const env = require("../src/config/env");
 const app = require("../src/app");
 const supabaseConfig = require("../src/config/supabase");
 const emailService = require("../src/services/emailService");
@@ -484,9 +485,19 @@ test("Part 4, 5 & 6: Profile CRUD, optional field clearing, missing profile auto
 
     // 6. Database unavailable returns clean 503 (never hangs or leaks secrets)
     const origAdapter = process.env.DB_ADAPTER;
-    process.env.DB_ADAPTER = "mysql"; // with MYSQL_URL unset -> unconfigured 503
-    const origMysql = process.env.MYSQL_URL;
-    delete process.env.MYSQL_URL;
+    const origUrl = process.env.SUPABASE_URL;
+    const origPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+    const origSec = process.env.SUPABASE_SECRET_KEY;
+    const origEnvUrl = env.supabase.url;
+    const origEnvPub = env.supabase.publishableKey;
+    const origEnvSec = env.supabase.secretKey;
+    process.env.DB_ADAPTER = "supabase"; // with Supabase credentials unset -> unconfigured 503
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    delete process.env.SUPABASE_SECRET_KEY;
+    env.supabase.url = "";
+    env.supabase.publishableKey = "";
+    env.supabase.secretKey = "";
     try {
         const dbDownProfile = await fetch(`${baseUrl}/api/users/me`, {
             method: "PATCH",
@@ -497,7 +508,12 @@ test("Part 4, 5 & 6: Profile CRUD, optional field clearing, missing profile auto
     } finally {
         if (origAdapter === undefined) delete process.env.DB_ADAPTER;
         else process.env.DB_ADAPTER = origAdapter;
-        if (origMysql !== undefined) process.env.MYSQL_URL = origMysql;
+        if (origUrl !== undefined) process.env.SUPABASE_URL = origUrl;
+        if (origPub !== undefined) process.env.SUPABASE_PUBLISHABLE_KEY = origPub;
+        if (origSec !== undefined) process.env.SUPABASE_SECRET_KEY = origSec;
+        env.supabase.url = origEnvUrl;
+        env.supabase.publishableKey = origEnvPub;
+        env.supabase.secretKey = origEnvSec;
     }
 
     // 7. Delete User A account -> deletes owned records, deletes Auth user, clears cookies, subsequent requests 401

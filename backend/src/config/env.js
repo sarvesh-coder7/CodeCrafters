@@ -43,16 +43,12 @@ const senderEmail = process.env.SENDER_EMAIL || smtpUser || "";
 const senderName = (process.env.SENDER_NAME || "BriefReady").replace(/^["']|["']$/g, "");
 
 if (nodeEnv !== "test") {
-    if (!String(process.env.MYSQL_URL || "").trim()) {
-        console.warn("[env] Warning: Missing MYSQL_URL. Persistent MySQL storage requires MYSQL_URL to be configured.");
-    }
-
     const missingSupabase = [];
     if (!supabaseUrl) missingSupabase.push("SUPABASE_URL");
     if (!supabasePublishableKey) missingSupabase.push("SUPABASE_PUBLISHABLE_KEY");
     if (!supabaseSecretKey) missingSupabase.push("SUPABASE_SECRET_KEY");
     if (missingSupabase.length > 0) {
-        console.warn(`[env] Warning: Missing Supabase Auth configuration (${missingSupabase.join(", ")}). Auth identity endpoints require these variables.`);
+        console.warn(`[env] Warning: Missing Supabase configuration (${missingSupabase.join(", ")}). Persistent storage and Auth require these variables.`);
     }
 
     const missingSmtp = [];
@@ -71,14 +67,6 @@ module.exports = {
     corsOrigin: process.env.CORS_ORIGIN
         ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean)
         : defaultCorsOrigins,
-    mysql: {
-        url: process.env.MYSQL_URL || "",
-        poolLimit: Number(process.env.MYSQL_POOL_LIMIT) || 10,
-        connectTimeoutMs: Number(process.env.MYSQL_CONNECT_TIMEOUT_MS) || 10000,
-        queryTimeoutMs: Number(process.env.MYSQL_QUERY_TIMEOUT_MS) || 15000,
-        ssl: process.env.MYSQL_SSL || "",
-        sslCa: process.env.MYSQL_SSL_CA || ""
-    },
     supabase: {
         url: supabaseUrl,
         publishableKey: supabasePublishableKey,
@@ -94,6 +82,7 @@ module.exports = {
         senderEmail,
         senderName
     },
+    // Automated test-only SQLite path (disallowed in development/production/Vercel)
     databaseUrl: process.env.DATABASE_URL || path.resolve(__dirname, "../../data/briefready.db"),
     upload: {
         maxFileSizeBytes: 10 * 1024 * 1024, // 10 MB per file

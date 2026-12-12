@@ -1,4 +1,5 @@
 const db = require("../config/database");
+const { getUserOrAdminClient, classifySupabaseError } = require("../config/supabase");
 const { parseAndValidateAnalysis } = require("../validators/analysis.schema");
 const { formatAnalysisBrief } = require("../utils/briefFormatter");
 const chatService = require("./chatService");
@@ -188,10 +189,11 @@ function buildDemoSeedPayload() {
     };
 }
 
-async function seedDemoWorkspaceForUser(userId) {
+async function seedDemoWorkspaceForUser(userId, accessToken = null) {
     const seed = buildDemoSeedPayload();
-    if (db.getDatabaseMode() === "mysql") {
+    if (db.getDatabaseMode() === "supabase") {
         return developerBriefService.saveAnalysisWithChatExchange({
+            accessToken,
             userId: String(userId),
             conversation: seed.conversation,
             attachmentNames: seed.attachmentNames,
@@ -238,10 +240,10 @@ async function seedDemoWorkspaceForUser(userId) {
     };
 }
 
-async function ensureDemoWorkspaceSeeded(userId) {
+async function ensureDemoWorkspaceSeeded(userId, accessToken = null) {
     const [conversations, analyses] = await Promise.all([
-        chatService.listConversations({ userId }),
-        developerBriefService.getUserAnalyses({ userId })
+        chatService.listConversations({ accessToken, userId }),
+        developerBriefService.getUserAnalyses({ accessToken, userId })
     ]);
 
     if (conversations.length > 0 || analyses.length > 0) {
@@ -252,7 +254,7 @@ async function ensureDemoWorkspaceSeeded(userId) {
         };
     }
 
-    const created = await seedDemoWorkspaceForUser(userId);
+    const created = await seedDemoWorkspaceForUser(userId, accessToken);
     return {
         seeded: true,
         conversationId: created.conversation?.id || null,
@@ -260,17 +262,24 @@ async function ensureDemoWorkspaceSeeded(userId) {
     };
 }
 
-async function deleteDemoWorkspaceDataOnly(userId) {
+async function deleteDemoWorkspaceDataOnly(userId, accessToken = null) {
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        await db.withTransaction(async (tx) => {
-            await tx.query("DELETE FROM checklist_items WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM brief_analyses WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM chat_messages WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM chat_conversations WHERE user_id = ?", [String(userId)]);
-            await tx.query("DELETE FROM analysis_idempotency WHERE user_id = ?", [String(userId)]);
-        }, { resourceName: "demo reset" });
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const uid = String(userId);
+        for (const table of [
+            "checklist_items",
+            "brief_analyses",
+            "chat_messages",
+            "chat_conversations",
+            "analysis_idempotency"
+        ]) {
+            const { error } = await client.from(table).delete().eq("user_id", uid);
+            if (error) {
+                throw classifySupabaseError(error, table);
+            }
+        }
         return;
     }
 
@@ -290,9 +299,9 @@ async function deleteDemoWorkspaceDataOnly(userId) {
     }
 }
 
-async function resetDemoWorkspace(userId) {
-    await deleteDemoWorkspaceDataOnly(userId);
-    const created = await seedDemoWorkspaceForUser(userId);
+async function resetDemoWorkspace(userId, accessToken = null) {
+    await deleteDemoWorkspaceDataOnly(userId, accessToken);
+    const created = await seedDemoWorkspaceForUser(userId, accessToken);
     return {
         conversation: created.conversation,
         analysisId: created.analysisId

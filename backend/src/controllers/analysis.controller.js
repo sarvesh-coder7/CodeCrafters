@@ -316,8 +316,9 @@ async function analyse(req, res, next) {
             let analysisId;
             let savedConversation = null;
 
-            if (db.getDatabaseMode() === "mysql") {
+            if (db.getDatabaseMode() === "supabase") {
                 const txResult = await saveAnalysisWithChatExchange({
+                    accessToken: req.accessToken,
                     userId: req.user.id,
                     conversationId,
                     conversation,

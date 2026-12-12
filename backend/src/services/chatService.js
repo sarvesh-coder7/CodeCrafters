@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const db = require("../config/database");
+const { getUserOrAdminClient, classifySupabaseError } = require("../config/supabase");
 
 function generateConversationTitle(text, attachmentNames = []) {
     const clean = String(text || "").replace(/\s+/g, " ").trim();
@@ -43,20 +44,22 @@ function mapMessageRow(row) {
     };
 }
 
-async function listConversations({ userId }) {
+async function listConversations({ accessToken = null, userId }) {
     if (!userId) return [];
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const rows = await db.query(
-            `SELECT id, title, created_at, updated_at
-             FROM chat_conversations
-             WHERE user_id = ?
-             ORDER BY updated_at DESC`,
-            [String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        return rows.map(mapConversationRow);
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("chat_conversations")
+            .select("id, title, created_at, updated_at")
+            .eq("user_id", String(userId))
+            .order("updated_at", { ascending: false });
+
+        if (error) {
+            throw classifySupabaseError(error, "chat_conversations");
+        }
+        return (data || []).map(mapConversationRow);
     }
 
     const rows = db.prepare(`
@@ -68,27 +71,27 @@ async function listConversations({ userId }) {
     return rows.map(mapConversationRow);
 }
 
-async function createConversation({ userId, title = "New Chat" }) {
+async function createConversation({ accessToken = null, userId, title = "New Chat" }) {
     const mode = db.requirePersistentDatabase();
     const id = crypto.randomUUID();
     const cleanTitle = String(title || "New Chat").trim().slice(0, 120) || "New Chat";
 
-    if (mode === "mysql") {
-        await db.query(
-            `INSERT INTO chat_conversations (id, user_id, title)
-             VALUES (?, ?, ?)`,
-            [id, String(userId), cleanTitle],
-            { resourceName: "chat_conversations" }
-        );
-        const rows = await db.query(
-            `SELECT id, title, created_at, updated_at
-             FROM chat_conversations
-             WHERE id = ? AND user_id = ?
-             LIMIT 1`,
-            [id, String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        return mapConversationRow(rows[0]);
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("chat_conversations")
+            .insert({
+                id,
+                user_id: String(userId),
+                title: cleanTitle
+            })
+            .select("id, title, created_at, updated_at")
+            .single();
+
+        if (error) {
+            throw classifySupabaseError(error, "chat_conversations");
+        }
+        return mapConversationRow(data);
     }
 
     const now = new Date().toISOString();
@@ -105,33 +108,38 @@ async function createConversation({ userId, title = "New Chat" }) {
     };
 }
 
-async function getConversationWithMessages({ userId, conversationId }) {
+async function getConversationWithMessages({ accessToken = null, userId, conversationId }) {
     if (!userId || !conversationId) return null;
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const convRows = await db.query(
-            `SELECT id, title, created_at, updated_at
-             FROM chat_conversations
-             WHERE id = ? AND user_id = ?
-             LIMIT 1`,
-            [String(conversationId), String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        if (!convRows.length) return null;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data: conv, error: convErr } = await client
+            .from("chat_conversations")
+            .select("id, title, created_at, updated_at")
+            .eq("id", String(conversationId))
+            .eq("user_id", String(userId))
+            .maybeSingle();
 
-        const msgRows = await db.query(
-            `SELECT id, conversation_id, role, content, attachment_names, analysis_id, created_at
-             FROM chat_messages
-             WHERE conversation_id = ? AND user_id = ?
-             ORDER BY created_at ASC`,
-            [String(conversationId), String(userId)],
-            { resourceName: "chat_messages" }
-        );
+        if (convErr) {
+            throw classifySupabaseError(convErr, "chat_conversations");
+        }
+        if (!conv) return null;
+
+        const { data: msgs, error: msgErr } = await client
+            .from("chat_messages")
+            .select("id, conversation_id, role, content, attachment_names, analysis_id, created_at")
+            .eq("conversation_id", String(conversationId))
+            .eq("user_id", String(userId))
+            .order("created_at", { ascending: true });
+
+        if (msgErr) {
+            throw classifySupabaseError(msgErr, "chat_messages");
+        }
 
         return {
-            conversation: mapConversationRow(convRows[0]),
-            messages: msgRows.map(mapMessageRow)
+            conversation: mapConversationRow(conv),
+            messages: (msgs || []).map(mapMessageRow)
         };
     }
 
@@ -156,7 +164,7 @@ async function getConversationWithMessages({ userId, conversationId }) {
     };
 }
 
-async function renameConversation({ userId, conversationId, title }) {
+async function renameConversation({ accessToken = null, userId, conversationId, title }) {
     const mode = db.requirePersistentDatabase();
     const cleanTitle = String(title || "").trim().slice(0, 120);
     if (!cleanTitle) {
@@ -165,24 +173,23 @@ async function renameConversation({ userId, conversationId, title }) {
         throw err;
     }
 
-    if (mode === "mysql") {
-        const res = await db.query(
-            `UPDATE chat_conversations
-             SET title = ?, updated_at = CURRENT_TIMESTAMP(3)
-             WHERE id = ? AND user_id = ?`,
-            [cleanTitle, String(conversationId), String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        if (Number(res?.affectedRows || 0) === 0) return null;
-        const rows = await db.query(
-            `SELECT id, title, created_at, updated_at
-             FROM chat_conversations
-             WHERE id = ? AND user_id = ?
-             LIMIT 1`,
-            [String(conversationId), String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        return mapConversationRow(rows[0] || null);
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("chat_conversations")
+            .update({
+                title: cleanTitle,
+                updated_at: new Date().toISOString()
+            })
+            .eq("id", String(conversationId))
+            .eq("user_id", String(userId))
+            .select("id, title, created_at, updated_at")
+            .maybeSingle();
+
+        if (error) {
+            throw classifySupabaseError(error, "chat_conversations");
+        }
+        return mapConversationRow(data || null);
     }
 
     const now = new Date().toISOString();
@@ -202,17 +209,22 @@ async function renameConversation({ userId, conversationId, title }) {
     return mapConversationRow(row || null);
 }
 
-async function deleteConversation({ userId, conversationId }) {
+async function deleteConversation({ accessToken = null, userId, conversationId }) {
     const mode = db.requirePersistentDatabase();
 
-    if (mode === "mysql") {
-        const res = await db.query(
-            `DELETE FROM chat_conversations
-             WHERE id = ? AND user_id = ?`,
-            [String(conversationId), String(userId)],
-            { resourceName: "chat_conversations" }
-        );
-        return Number(res?.affectedRows || 0) > 0;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const { data, error } = await client
+            .from("chat_conversations")
+            .delete()
+            .eq("id", String(conversationId))
+            .eq("user_id", String(userId))
+            .select("id");
+
+        if (error) {
+            throw classifySupabaseError(error, "chat_conversations");
+        }
+        return Array.isArray(data) && data.length > 0;
     }
 
     const res = db.prepare(`
@@ -223,6 +235,7 @@ async function deleteConversation({ userId, conversationId }) {
 }
 
 async function saveChatExchange({
+    accessToken = null,
     userId,
     conversationId = null,
     titleSeed = "",
@@ -236,80 +249,56 @@ async function saveChatExchange({
     const serializedAssistant = typeof assistantPayload === "string"
         ? assistantPayload
         : JSON.stringify(assistantPayload);
-    const serializedAttachments = JSON.stringify(Array.isArray(attachmentNames) ? attachmentNames : []);
+    const normalizedAttachments = Array.isArray(attachmentNames) ? attachmentNames : [];
+    const serializedAttachments = JSON.stringify(normalizedAttachments);
     const resolvedAnalysisId = analysisId || (assistantPayload && assistantPayload.analysisId ? String(assistantPayload.analysisId) : null);
 
-    if (mode === "mysql") {
-        return db.withTransaction(async (tx) => {
-            let activeConversationId = conversationId ? String(conversationId) : null;
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        const title = generateConversationTitle(titleSeed || userMessageText, normalizedAttachments);
+        const { data, error } = await client.rpc("save_chat_exchange_tx", {
+            p_user_id: String(userId),
+            p_conversation_id: conversationId ? String(conversationId) : null,
+            p_title: title,
+            p_attachment_names: normalizedAttachments,
+            p_analysis_id: resolvedAnalysisId,
+            p_user_message_content: userDisplayContent,
+            p_assistant_content: serializedAssistant
+        });
 
-            if (activeConversationId) {
-                const convRows = await tx.query(
-                    `SELECT id, title, created_at, updated_at
-                     FROM chat_conversations
-                     WHERE id = ? AND user_id = ?
-                     LIMIT 1
-                     FOR UPDATE`,
-                    [activeConversationId, String(userId)]
-                );
-                if (!convRows.length) {
-                    const err = new Error("Conversation not found or access denied.");
-                    err.statusCode = 404;
-                    throw err;
+        if (error) {
+            throw classifySupabaseError(error, "chat_conversations");
+        }
+
+        const row = Array.isArray(data) ? data[0] : data;
+        return {
+            conversation: {
+                id: row.conversation_id,
+                title: row.conversation_title,
+                created_at: toIsoString(row.conversation_created_at),
+                updated_at: toIsoString(row.conversation_updated_at)
+            },
+            messages: [
+                {
+                    id: row.user_msg_id,
+                    conversation_id: row.conversation_id,
+                    role: "user",
+                    content: userDisplayContent,
+                    attachment_names: normalizedAttachments,
+                    analysis_id: null,
+                    created_at: toIsoString(row.user_msg_created_at)
+                },
+                {
+                    id: row.assistant_msg_id,
+                    conversation_id: row.conversation_id,
+                    role: "assistant",
+                    content: serializedAssistant,
+                    attachment_names: normalizedAttachments,
+                    analysis_id: resolvedAnalysisId,
+                    created_at: toIsoString(row.assistant_msg_created_at)
                 }
-            } else {
-                activeConversationId = crypto.randomUUID();
-                const title = generateConversationTitle(titleSeed || userMessageText, attachmentNames);
-                await tx.query(
-                    `INSERT INTO chat_conversations (id, user_id, title)
-                     VALUES (?, ?, ?)`,
-                    [activeConversationId, String(userId), title]
-                );
-            }
-
-            const userMsgId = crypto.randomUUID();
-            const assistantMsgId = crypto.randomUUID();
-            const userTime = new Date();
-            const assistantTime = new Date(userTime.getTime() + 1);
-
-            await tx.query(
-                `INSERT INTO chat_messages (id, conversation_id, user_id, role, content, attachment_names, analysis_id, created_at)
-                 VALUES (?, ?, ?, 'user', ?, ?, NULL, ?), (?, ?, ?, 'assistant', ?, ?, ?, ?)`,
-                [
-                    userMsgId, activeConversationId, String(userId), userDisplayContent, serializedAttachments, userTime,
-                    assistantMsgId, activeConversationId, String(userId), serializedAssistant, serializedAttachments, resolvedAnalysisId, assistantTime
-                ]
-            );
-
-            await tx.query(
-                `UPDATE chat_conversations
-                 SET updated_at = ?
-                 WHERE id = ? AND user_id = ?`,
-                [assistantTime, activeConversationId, String(userId)]
-            );
-
-            const [convRows, msgRows] = await Promise.all([
-                tx.query(
-                    `SELECT id, title, created_at, updated_at
-                     FROM chat_conversations
-                     WHERE id = ? AND user_id = ?
-                     LIMIT 1`,
-                    [activeConversationId, String(userId)]
-                ),
-                tx.query(
-                    `SELECT id, conversation_id, role, content, attachment_names, analysis_id, created_at
-                     FROM chat_messages
-                     WHERE id IN (?, ?)
-                     ORDER BY created_at ASC`,
-                    [userMsgId, assistantMsgId]
-                )
-            ]);
-
-            return {
-                conversation: mapConversationRow(convRows[0]),
-                messages: msgRows.map(mapMessageRow)
-            };
-        }, { resourceName: "chat_conversations" });
+            ]
+        };
     }
 
     // SQLite test-only transaction
@@ -389,27 +378,29 @@ async function saveChatExchange({
     }
 }
 
-async function syncEditedBriefToConversation({ userId, conversationId, analysisId, updatedAnalysis, tx = null }) {
+async function syncEditedBriefToConversation({ accessToken = null, userId, conversationId, analysisId, updatedAnalysis }) {
     if (!conversationId || !analysisId || !updatedAnalysis) return false;
 
-    const runQuery = tx
-        ? (sql, params) => tx.query(sql, params)
-        : (sql, params) => db.query(sql, params, { resourceName: "chat_messages" });
-
     const mode = db.getDatabaseMode();
-    if (mode === "mysql") {
-        const params = userId
-            ? [String(conversationId), String(userId)]
-            : [String(conversationId)];
-        const messages = await runQuery(
-            `SELECT id, role, content, analysis_id
-             FROM chat_messages
-             WHERE conversation_id = ? ${userId ? "AND user_id = ?" : ""} AND role = 'assistant'
-             ORDER BY created_at DESC`,
-            params
-        );
+    if (mode === "supabase") {
+        const client = getUserOrAdminClient(accessToken);
+        let query = client
+            .from("chat_messages")
+            .select("id, role, content, analysis_id")
+            .eq("conversation_id", String(conversationId))
+            .eq("role", "assistant")
+            .order("created_at", { ascending: false });
 
-        for (const msg of messages) {
+        if (userId) {
+            query = query.eq("user_id", String(userId));
+        }
+
+        const { data: messages, error } = await query;
+        if (error) {
+            throw classifySupabaseError(error, "chat_messages");
+        }
+
+        for (const msg of messages || []) {
             try {
                 const parsed = JSON.parse(msg.content);
                 if (parsed && String(parsed.analysisId || msg.analysis_id) === String(analysisId)) {
@@ -419,10 +410,17 @@ async function syncEditedBriefToConversation({ userId, conversationId, analysisI
                         analysisId: parsed.analysisId,
                         providerUsed: parsed.providerUsed
                     });
-                    await runQuery(
-                        `UPDATE chat_messages SET content = ? WHERE id = ? ${userId ? "AND user_id = ?" : ""}`,
-                        userId ? [nextContent, msg.id, String(userId)] : [nextContent, msg.id]
-                    );
+                    let updateQuery = client
+                        .from("chat_messages")
+                        .update({ content: nextContent })
+                        .eq("id", msg.id);
+                    if (userId) {
+                        updateQuery = updateQuery.eq("user_id", String(userId));
+                    }
+                    const { error: updErr } = await updateQuery;
+                    if (updErr) {
+                        throw classifySupabaseError(updErr, "chat_messages");
+                    }
                     return true;
                 }
             } catch (_err) {

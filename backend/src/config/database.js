@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
 const env = require("./env");
-const mysqlConfig = require("./mysql");
+const supabaseConfig = require("./supabase");
 
 let sqliteInstance = null;
 let sqliteDbPath = null;
@@ -11,53 +11,49 @@ function isProductionRuntime() {
     return env.nodeEnv === "production" || Boolean(process.env.VERCEL);
 }
 
-function hasMysqlConfig() {
-    return mysqlConfig.hasMysqlConfig();
-}
-
 function hasSupabaseConfig() {
-    return Boolean(
-        env.supabase.url &&
-        env.supabase.publishableKey &&
-        env.supabase.secretKey
-    );
+    return supabaseConfig.hasSupabaseConfig();
 }
 
 function getDatabaseMode() {
     const requested = String(process.env.DB_ADAPTER || "").trim().toLowerCase();
 
+    if (requested === "mysql") {
+        const err = new Error("MySQL is no longer supported. Configure Supabase PostgreSQL environment variables.");
+        err.statusCode = 503;
+        err.code = "UNSUPPORTED_DB_ADAPTER";
+        throw err;
+    }
+
     if (isProductionRuntime()) {
         if (requested === "sqlite") {
-            const err = new Error("SQLite temporary storage cannot be used in production. Configure MYSQL_URL for persistent MySQL storage.");
+            const err = new Error("SQLite temporary storage cannot be used in production. Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY for persistent Supabase storage.");
             err.statusCode = 503;
             err.code = "SQLITE_DISALLOWED_IN_PRODUCTION";
             throw err;
         }
-        return hasMysqlConfig() ? "mysql" : "unconfigured";
+        return hasSupabaseConfig() ? "supabase" : "unconfigured";
     }
 
     if (env.nodeEnv === "test") {
-        if (requested === "mysql") {
-            return hasMysqlConfig() ? "mysql" : "unconfigured";
+        if (requested === "supabase") {
+            return hasSupabaseConfig() ? "supabase" : "unconfigured";
         }
-        if (requested === "sqlite") {
-            return "sqlite";
-        }
-        return hasMysqlConfig() ? "mysql" : "sqlite";
+        return "sqlite";
     }
 
     if (requested === "sqlite") {
-        const err = new Error("SQLite temporary storage is restricted to automated test runs. Configure MYSQL_URL for MySQL storage.");
+        const err = new Error("SQLite temporary storage is restricted to automated test runs. Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY for Supabase storage.");
         err.statusCode = 503;
         err.code = "SQLITE_DISALLOWED_IN_PRODUCTION";
         throw err;
     }
 
-    return hasMysqlConfig() ? "mysql" : "unconfigured";
+    return hasSupabaseConfig() ? "supabase" : "unconfigured";
 }
 
 function createUnconfiguredDbError() {
-    const err = new Error("Persistent MySQL database configuration is missing. Set MYSQL_URL in backend environment variables.");
+    const err = new Error("Persistent Supabase database configuration is missing. Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY in backend environment variables.");
     err.statusCode = 503;
     err.code = "PERSISTENT_DB_UNCONFIGURED";
     return err;
@@ -69,6 +65,16 @@ function requirePersistentDatabase() {
         throw createUnconfiguredDbError();
     }
     return mode;
+}
+
+function parseJsonColumn(value, fallback = null) {
+    if (value === null || value === undefined || value === "") return fallback;
+    if (typeof value === "object") return value;
+    try {
+        return JSON.parse(value);
+    } catch (_err) {
+        return fallback;
+    }
 }
 
 function initSqliteSchema(db) {
@@ -217,18 +223,13 @@ if (getDatabaseMode() === "sqlite") {
 
 module.exports = {
     isProductionRuntime,
-    hasMysqlConfig,
     hasSupabaseConfig,
     getDatabaseMode,
     requirePersistentDatabase,
     createUnconfiguredDbError,
-    classifyMysqlError: mysqlConfig.classifyMysqlError,
-    query: mysqlConfig.query,
-    withTransaction: mysqlConfig.withTransaction,
-    getMysqlPool: mysqlConfig.getPool,
-    closeMysqlPool: mysqlConfig.closePool,
-    checkMysqlHealth: mysqlConfig.checkMysqlHealth,
-    parseJsonColumn: mysqlConfig.parseJsonColumn,
+    classifySupabaseError: supabaseConfig.classifySupabaseError,
+    checkSupabaseHealth: supabaseConfig.checkSupabaseHealth,
+    parseJsonColumn,
     getSqliteDb,
     prepare(sql) {
         return getSqliteDb().prepare(sql);
@@ -242,6 +243,5 @@ module.exports = {
             sqliteInstance = null;
             sqliteDbPath = null;
         }
-        return mysqlConfig.closePool();
     }
 };

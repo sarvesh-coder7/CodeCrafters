@@ -77,19 +77,23 @@ app.get("/api/health/live", (_req, res) => {
     });
 });
 
-function sanitizeDbHealthPayload(mysqlStatus = {}) {
+function sanitizeDbHealthPayload(supabaseStatus = {}) {
     const safe = {
-        mode: "mysql",
-        connected: Boolean(mysqlStatus.connected),
-        schemaReady: Boolean(mysqlStatus.schemaReady),
-        tlsEnabled: Boolean(mysqlStatus.tlsEnabled)
+        mode: "supabase",
+        connected: Boolean(supabaseStatus.connected),
+        authConnected: Boolean(supabaseStatus.authConnected),
+        dbConnected: Boolean(supabaseStatus.dbConnected),
+        schemaReady: Boolean(supabaseStatus.schemaReady)
     };
-    if (mysqlStatus.latencyMs !== undefined) safe.latencyMs = mysqlStatus.latencyMs;
-    if (Array.isArray(mysqlStatus.missingTables) && mysqlStatus.missingTables.length > 0) {
-        safe.missingTables = mysqlStatus.missingTables;
+    if (supabaseStatus.latencyMs !== undefined) safe.latencyMs = supabaseStatus.latencyMs;
+    if (Array.isArray(supabaseStatus.missingTables) && supabaseStatus.missingTables.length > 0) {
+        safe.missingTables = supabaseStatus.missingTables;
     }
-    if (mysqlStatus.error) safe.error = mysqlStatus.error;
-    if (mysqlStatus.code) safe.code = mysqlStatus.code;
+    if (Array.isArray(supabaseStatus.missingFunctions) && supabaseStatus.missingFunctions.length > 0) {
+        safe.missingFunctions = supabaseStatus.missingFunctions;
+    }
+    if (supabaseStatus.error) safe.error = supabaseStatus.error;
+    if (supabaseStatus.code) safe.code = supabaseStatus.code;
     return safe;
 }
 
@@ -130,18 +134,18 @@ app.get("/api/health/ready", async (_req, res) => {
             database: {
                 mode: "unconfigured",
                 connected: false,
-                error: "MYSQL_URL is not configured."
+                error: "Supabase credentials are not configured."
             },
             timestamp: new Date().toISOString()
         });
     }
 
-    const mysqlStatus = await db.checkMysqlHealth();
-    const isReady = Boolean(mysqlStatus.connected && mysqlStatus.schemaReady !== false);
+    const supabaseStatus = await checkSupabaseHealth();
+    const isReady = Boolean(supabaseStatus.dbConnected && supabaseStatus.schemaReady !== false);
     return res.status(isReady ? 200 : 503).json({
         success: isReady,
         status: isReady ? "ready" : "not_ready",
-        database: sanitizeDbHealthPayload(mysqlStatus),
+        database: sanitizeDbHealthPayload(supabaseStatus),
         timestamp: new Date().toISOString()
     });
 });
@@ -156,25 +160,27 @@ app.get("/api/health", async (req, res) => {
         dbMode = "invalid";
     }
 
-    const mysqlStatus = dbMode === "mysql"
-        ? sanitizeDbHealthPayload(await db.checkMysqlHealth())
+    const supabaseStatus = dbMode === "supabase"
+        ? sanitizeDbHealthPayload(await checkSupabaseHealth())
         : (dbMode === "sqlite"
-            ? { connected: true, schemaReady: true, mode: "sqlite" }
-            : { connected: false, schemaReady: false, error: "MYSQL_URL is not configured." });
-    const authStatus = await checkSupabaseHealth();
+            ? { mode: "sqlite", connected: true, authConnected: true, dbConnected: true, schemaReady: true }
+            : { mode: "unconfigured", connected: false, authConnected: false, dbConnected: false, schemaReady: false, error: "Supabase credentials are not configured." });
     const smtpStatus = deep
         ? await verifySmtpConnection()
         : { configured: isSmtpConfigured(), checked: false, skipped: true };
 
-    const isHealthy = Boolean(mysqlStatus.connected && mysqlStatus.schemaReady !== false);
+    const isHealthy = Boolean(
+        dbMode === "sqlite"
+            ? true
+            : (supabaseStatus.dbConnected && supabaseStatus.schemaReady !== false)
+    );
 
     res.json({
         success: true,
         message: "BriefReady backend is running",
         status: isHealthy ? "healthy" : "degraded",
         databaseMode: dbMode,
-        mysql: mysqlStatus,
-        auth: authStatus,
+        supabase: supabaseStatus,
         smtp: smtpStatus,
         timestamp: new Date().toISOString()
     });

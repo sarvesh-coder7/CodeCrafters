@@ -1,8 +1,8 @@
 const env = require("../config/env");
 
-const SENSITIVE_KEY_PATTERN = /^(password|pass|otp|token|accessToken|refreshToken|secret|apiKey|authorization|cookie|sealed_session|sealedSession|smtpPassword|mysqlUrl|MYSQL_URL|databaseUrl)$/i;
+const SENSITIVE_KEY_PATTERN = /^(password|pass|otp|token|accessToken|refreshToken|secret|apiKey|authorization|cookie|sealed_session|sealedSession|smtpPassword|supabaseSecretKey|SUPABASE_SECRET_KEY|databaseUrl)$/i;
 const SECRET_VALUE_PATTERNS = [
-    /mysqls?:\/\/[^\s"'`]+/gi,
+    /postgresql?:\/\/[^\s"'`]+/gi,
     /gsk_[A-Za-z0-9_-]{10,}/g,
     /AIza[A-Za-z0-9_-]{15,}/g,
     /xai-[A-Za-z0-9_-]{10,}/g,

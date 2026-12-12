@@ -12,6 +12,7 @@ process.env.SMTP_USER = process.env.SMTP_USER || "noreply@example.test";
 process.env.SMTP_PASSWORD = process.env.SMTP_PASSWORD || "test-smtp-pass";
 
 const db = require("../src/config/database");
+const env = require("../src/config/env");
 const app = require("../src/app");
 const supabaseConfig = require("../src/config/supabase");
 const chatService = require("../src/services/chatService");
@@ -132,12 +133,22 @@ test("Health endpoints separate fast liveness, DB readiness, and deep SMTP diagn
     assert.equal(readyData.database.connected, true);
     assert.equal(smtpVerifyCalls, 0);
 
-    // Verify /api/health/ready returns 503 not_ready when MySQL is requested in test mode without MYSQL_URL
+    // Verify /api/health/ready returns 503 not_ready when Supabase is requested in test mode without credentials
     const origAdapter = process.env.DB_ADAPTER;
-    const origMysqlUrl = process.env.MYSQL_URL;
+    const origUrl = process.env.SUPABASE_URL;
+    const origPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+    const origSec = process.env.SUPABASE_SECRET_KEY;
+    const origEnvUrl = env.supabase.url;
+    const origEnvPub = env.supabase.publishableKey;
+    const origEnvSec = env.supabase.secretKey;
     try {
-        process.env.DB_ADAPTER = "mysql";
-        delete process.env.MYSQL_URL;
+        process.env.DB_ADAPTER = "supabase";
+        delete process.env.SUPABASE_URL;
+        delete process.env.SUPABASE_PUBLISHABLE_KEY;
+        delete process.env.SUPABASE_SECRET_KEY;
+        env.supabase.url = "";
+        env.supabase.publishableKey = "";
+        env.supabase.secretKey = "";
         const unconfiguredRes = await fetch(`${baseUrl}/api/health/ready`);
         const unconfiguredData = await unconfiguredRes.json();
         assert.equal(unconfiguredRes.status, 503);
@@ -146,7 +157,12 @@ test("Health endpoints separate fast liveness, DB readiness, and deep SMTP diagn
     } finally {
         if (origAdapter === undefined) delete process.env.DB_ADAPTER;
         else process.env.DB_ADAPTER = origAdapter;
-        if (origMysqlUrl !== undefined) process.env.MYSQL_URL = origMysqlUrl;
+        if (origUrl !== undefined) process.env.SUPABASE_URL = origUrl;
+        if (origPub !== undefined) process.env.SUPABASE_PUBLISHABLE_KEY = origPub;
+        if (origSec !== undefined) process.env.SUPABASE_SECRET_KEY = origSec;
+        env.supabase.url = origEnvUrl;
+        env.supabase.publishableKey = origEnvPub;
+        env.supabase.secretKey = origEnvSec;
     }
 
     // Default /api/health does NOT block on SMTP verification
@@ -371,7 +387,7 @@ test("NDJSON progress streaming emits real backend stages and redacts streamed e
 
     // Failed stream redacts internal secrets cleanly
     groqProvider.generate = async () => {
-        const err = new Error("Upstream failed with mysql://u:secret@db:3306/app");
+        const err = new Error("Upstream failed with postgresql://u:secret@db.supabase.co:5432/postgres");
         err.statusCode = 503;
         throw err;
     };

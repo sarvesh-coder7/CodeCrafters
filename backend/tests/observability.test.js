@@ -13,7 +13,6 @@ process.env.SMTP_PASSWORD = "test-smtp-pass";
 
 const db = require("../src/config/database");
 const env = require("../src/config/env");
-const mysqlConfig = require("../src/config/mysql");
 const app = require("../src/app");
 const supabaseConfig = require("../src/config/supabase");
 const groqProvider = require("../src/ai/providers/groqProvider");
@@ -44,7 +43,7 @@ function validAnalysisJson(title = "Observability Portal") {
         confirmed: [{ text: "Users receive request IDs on failures.", quote: "Users receive request IDs on failures." }],
         unclear: [],
         missing: ["Target SLA"],
-        checklist: ["Configure MySQL monitoring"],
+        checklist: ["Configure Supabase monitoring"],
         questions: ["What is the target uptime SLA?"]
     });
 }
@@ -182,49 +181,50 @@ test("AI provider timeout, bounded overall deadline, and cancelled-request Abort
     );
 });
 
-test("Database disconnection returns sanitized 503 and health endpoints never expose internal host, port, or database name", async () => {
-    const origMysqlUrl = process.env.MYSQL_URL;
+test("Database disconnection returns sanitized 503 and health endpoints never expose internal URLs or secret keys", async () => {
+    const origUrl = process.env.SUPABASE_URL;
+    const origPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+    const origSec = process.env.SUPABASE_SECRET_KEY;
     const origAdapter = process.env.DB_ADAPTER;
-    const origEnvMysqlUrl = env.mysql.url;
+    const origEnvUrl = env.supabase.url;
+    const origEnvPub = env.supabase.publishableKey;
+    const origEnvSec = env.supabase.secretKey;
+
     try {
-        process.env.MYSQL_URL = "mysql://dbuser:topsecret@internal-db.private.lan:3307/prod_briefready_secret";
-        env.mysql.url = process.env.MYSQL_URL;
-        process.env.DB_ADAPTER = "mysql";
+        process.env.DB_ADAPTER = "supabase";
+        process.env.SUPABASE_URL = "http://127.0.0.1:1";
+        process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_unreachable";
+        process.env.SUPABASE_SECRET_KEY = "sb_secret_topsecret_never_leak";
+        env.supabase.url = process.env.SUPABASE_URL;
+        env.supabase.publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+        env.supabase.secretKey = process.env.SUPABASE_SECRET_KEY;
 
-        // Test against unreachable high port with short connect timeout
-        process.env.MYSQL_URL = "mysql://dbuser:topsecret@127.0.0.1:1/prod_briefready_secret";
-        env.mysql.url = process.env.MYSQL_URL;
-        const origConnectTimeout = env.mysql.connectTimeoutMs;
-        env.mysql.connectTimeoutMs = 500;
+        const readyRes = await fetch(`${baseUrl}/api/health/ready`);
+        const readyJson = await readyRes.json();
+        assert.equal(readyRes.status, 503);
+        assert.equal(readyJson.status, "not_ready");
+        assert.equal(readyJson.database.connected, false);
+        assert.equal(readyJson.database.code, "DB_CONNECTION_ERROR");
+        assert.equal(JSON.stringify(readyJson).includes("sb_secret_topsecret_never_leak"), false);
+        assert.equal(JSON.stringify(readyJson).includes("127.0.0.1:1"), false);
 
-        try {
-            const readyRes = await fetch(`${baseUrl}/api/health/ready`);
-            const readyJson = await readyRes.json();
-            assert.equal(readyRes.status, 503);
-            assert.equal(readyJson.status, "not_ready");
-            assert.equal(readyJson.database.connected, false);
-            assert.equal(readyJson.database.code, "DB_CONNECTION_ERROR");
-            assert.equal("host" in readyJson.database, false);
-            assert.equal("port" in readyJson.database, false);
-            assert.equal("database" in readyJson.database, false);
-            assert.equal(JSON.stringify(readyJson).includes("topsecret"), false);
-            assert.equal(JSON.stringify(readyJson).includes("prod_briefready_secret"), false);
-
-            const healthRes = await fetch(`${baseUrl}/api/health`);
-            const healthJson = await healthRes.json();
-            assert.equal(healthRes.status, 200);
-            assert.equal(healthJson.status, "degraded");
-            assert.equal("host" in healthJson.mysql, false);
-            assert.equal("port" in healthJson.mysql, false);
-            assert.equal("database" in healthJson.mysql, false);
-        } finally {
-            env.mysql.connectTimeoutMs = origConnectTimeout;
-            await mysqlConfig.closePool().catch(() => {});
-        }
+        const healthRes = await fetch(`${baseUrl}/api/health`);
+        const healthJson = await healthRes.json();
+        assert.equal(healthRes.status, 200);
+        assert.equal(healthJson.status, "degraded");
+        assert.equal(healthJson.databaseMode, "supabase");
+        assert.equal(JSON.stringify(healthJson).includes("sb_secret_topsecret_never_leak"), false);
+        assert.equal(JSON.stringify(healthJson).includes("127.0.0.1:1"), false);
     } finally {
-        if (origMysqlUrl === undefined) delete process.env.MYSQL_URL;
-        else process.env.MYSQL_URL = origMysqlUrl;
-        env.mysql.url = origEnvMysqlUrl;
+        if (origUrl === undefined) delete process.env.SUPABASE_URL;
+        else process.env.SUPABASE_URL = origUrl;
+        if (origPub === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+        else process.env.SUPABASE_PUBLISHABLE_KEY = origPub;
+        if (origSec === undefined) delete process.env.SUPABASE_SECRET_KEY;
+        else process.env.SUPABASE_SECRET_KEY = origSec;
+        env.supabase.url = origEnvUrl;
+        env.supabase.publishableKey = origEnvPub;
+        env.supabase.secretKey = origEnvSec;
         if (origAdapter === undefined) delete process.env.DB_ADAPTER;
         else process.env.DB_ADAPTER = origAdapter;
     }

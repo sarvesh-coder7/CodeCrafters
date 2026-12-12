@@ -27,7 +27,7 @@ const updateProfileSchema = z.object({
 
 async function getMyProfile(req, res, next) {
     try {
-        let profile = await profileService.getProfileByUserId(req.user.id);
+        let profile = await profileService.getProfileByUserId(req.user.id, req.accessToken);
         const meta = req.supabaseUser?.user_metadata || {};
 
         if (!profile && (meta.full_name || meta.name || meta.phone || req.user.email)) {
@@ -43,7 +43,7 @@ async function getMyProfile(req, res, next) {
                 year: meta.year || "",
                 address: meta.address || "",
                 photo: meta.photo || ""
-            }).catch((err) => {
+            }, req.accessToken).catch((err) => {
                 logger.warn("[profile] Auto-seed profile warning", err.message);
                 return null;
             });
@@ -98,7 +98,7 @@ async function updateMyProfile(req, res, next) {
 
         const updates = parsed.data;
         const fullName = updates.full_name ?? updates.name;
-        const existingProfile = await profileService.getProfileByUserId(req.user.id).catch(() => null);
+        const existingProfile = await profileService.getProfileByUserId(req.user.id, req.accessToken).catch(() => null);
         const meta = { ...(req.supabaseUser?.user_metadata || {}) };
 
         const merged = {
@@ -115,7 +115,7 @@ async function updateMyProfile(req, res, next) {
             photo: existingProfile?.photo ?? meta.photo ?? ""
         };
 
-        const savedProfile = await profileService.upsertProfile(merged);
+        const savedProfile = await profileService.upsertProfile(merged, req.accessToken);
 
         // Keep Supabase Auth identity metadata synced best-effort
         meta.full_name = savedProfile.full_name;

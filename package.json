@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "npm --prefix backend test",
-    "test:mysql": "npm --prefix backend run test:mysql",
+    "test:supabase": "npm --prefix backend run test:supabase",
     "test:auth": "npm --prefix backend run test:auth",
     "migrate": "npm --prefix backend run migrate",
     "provision:demo": "npm --prefix backend run provision:demo",

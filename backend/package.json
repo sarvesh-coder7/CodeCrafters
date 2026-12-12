@@ -10,7 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "provision:demo": "node scripts/provision-demo.js",
     "test": "node --test tests/aiProviderManager.test.js tests/providerFallback.test.js tests/requirementAnalyzer.test.js tests/sourceEvidence.test.js tests/improvement1GeminiBrief.test.js tests/improvement2Checklist.test.js tests/improvement3ValidationEditing.test.js tests/attachmentAndAiReliability.test.js tests/reportExportFlow.test.mjs tests/databasePersistence.test.js tests/authProfileReliability.test.js tests/judgeDemoAccount.test.js tests/security.test.js tests/reliability.test.js tests/observability.test.js tests/api.test.js tests/otpAuth.test.js tests/chatHistory.test.js tests/e2e.test.js",
-    "test:mysql": "node --test tests/mysqlIntegration.test.js",
+    "test:supabase": "node --test tests/supabaseIntegration.test.js",
     "test:auth": "node --test tests/liveAuthIntegration.test.js"
   },
   "dependencies": {
@@ -24,7 +24,6 @@
     "mammoth": "^1.8.0",
     "morgan": "^1.12.1",
     "multer": "^1.4.5-lts.1",
-    "mysql2": "^3.26.6",
     "nodemailer": "^10.6.4",
     "pdf-parse": "^1.1.1",
     "tesseract.js": "^5.1.1",

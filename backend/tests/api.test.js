@@ -45,8 +45,8 @@ test("GET /api/health returns 200 and diagnostic status", async () => {
     const data = await res.json();
     assert.equal(data.success, true);
     assert.ok(["healthy", "degraded"].includes(data.status));
-    assert.ok(typeof data.mysql?.connected === "boolean");
-    assert.ok(typeof data.auth?.connected === "boolean");
+    assert.ok(typeof data.supabase?.connected === "boolean");
+    assert.ok(typeof data.supabase?.authConnected === "boolean");
 });
 
 test("GET /api/ai/health returns provider configuration without secrets", async () => {
